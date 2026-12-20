@@ -1,0 +1,33 @@
+{
+ "ok": true,
+ "data": {
+  "heroes": [
+   {
+    "hero_id": 109,
+    "matches": 1200,
+    "wins": 636,
+    "winrate": 0.53
+   },
+   {
+    "hero_id": 1,
+    "matches": 900,
+    "wins": 441,
+    "winrate": 0.49
+   },
+   {
+    "hero_id": 8,
+    "matches": 800,
+    "wins": 408,
+    "winrate": 0.51
+   },
+   {
+    "hero_id": 44,
+    "matches": 700,
+    "wins": 364,
+    "winrate": 0.52
+   }
+  ]
+ },
+ "cached": false,
+ "fetched_at": 1000000
+}

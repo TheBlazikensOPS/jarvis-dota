@@ -1,26 +1,39 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import shutil
 import sys
 import threading
 import zipfile
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import httpx
 
-from jarvis import GITHUB_REPO, __version__
-from jarvis.config import APP_DIR, BUNDLE_DIR, MODELS_DIR, VOSK_MODEL_DIR, VOSK_MODEL_URL
+from jarvis.i18n import tr
+from jarvis import config
 
 log = logging.getLogger("jarvis.installer")
 
-PIPER_DIR = MODELS_DIR / "piper"
-PIPER_DMITRI_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/dmitri/medium"
+MANIFEST_PATH = Path(__file__).resolve().parent / "data" / "models_manifest.json"
+LUA_NAME = "jarvis_voice.lua"
+UMBRELLA_MARKERS = ("gui.json", "db.json", "debug.log")
+
+ProgressCb = Callable[[str, int, int], None]
+ReadyCb = Callable[[str, bool], None]
 
 
-def _sha256(path: Path) -> str:
+def _tr(lang: str, key: str, **kw: str) -> str:
+    return tr("installer_" + key, lang, **kw)
+
+
+def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
         for chunk in iter(lambda: f.read(65536), b""):
@@ -28,169 +41,442 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def _find_bundled_lua() -> Path | None:
-    candidates = [
-        APP_DIR / "jarvis_voice.lua",
-        APP_DIR / "lua" / "jarvis_voice.lua",
-        BUNDLE_DIR / "lua" / "jarvis_voice.lua",
-        BUNDLE_DIR / "jarvis_voice.lua",
+def _is_interactive() -> bool:
+    stream = sys.stdin
+    return bool(stream is not None and stream.isatty())
+
+
+# ---------------------------------------------------------------- install.json
+
+def _read_install_json() -> dict[str, Any]:
+    try:
+        data = json.loads(config.INSTALL_JSON.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _update_install_json(**values: Any) -> None:
+    data = _read_install_json()
+    data.update(values)
+    try:
+        config.INSTALL_JSON.parent.mkdir(parents=True, exist_ok=True)
+        config.INSTALL_JSON.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except OSError as exc:
+        log.warning("install.json not saved: %s", exc)
+
+
+# ---------------------------------------------------------------- manifest
+
+@dataclass(frozen=True)
+class ManifestFile:
+    id: str
+    kind: str
+    lang: str
+    dest: str
+    url: str
+    mirrors: tuple[str, ...]
+    sha256: str | None
+    size_hint: int
+    voice_id: str = ""
+    default: bool = False
+    extract_dir: str = ""
+
+    @property
+    def urls(self) -> list[str]:
+        return [self.url, *self.mirrors]
+
+    @property
+    def path(self) -> Path:
+        return config.MODELS_DIR / self.dest
+
+
+def load_manifest(path: Path = MANIFEST_PATH) -> list[ManifestFile]:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    return [
+        ManifestFile(
+            id=str(e["id"]),
+            kind=str(e["kind"]),
+            lang=str(e["lang"]),
+            dest=str(e["dest"]),
+            url=str(e["url"]),
+            mirrors=tuple(str(m) for m in e.get("mirrors", [])),
+            sha256=(str(e["sha256"]).lower() if e.get("sha256") else None),
+            size_hint=int(e.get("size_hint", 0)),
+            voice_id=str(e.get("voice_id", "")),
+            default=bool(e.get("default", False)),
+            extract_dir=str(e.get("extract_dir", "")),
+        )
+        for e in raw["files"]
     ]
-    for p in candidates:
+
+
+def default_voice_id(lang: str) -> str:
+    wanted = config.normalize_lang(lang)
+    for f in load_manifest():
+        if f.kind == "piper" and f.lang == wanted and f.default:
+            return f.voice_id
+    raise LookupError(f"no default voice for {wanted}")
+
+
+def piper_voice_files(voice_id: str) -> list[ManifestFile]:
+    return [f for f in load_manifest() if f.kind == "piper" and f.voice_id == voice_id]
+
+
+def piper_voice_paths(voice_id: str) -> tuple[Path, Path]:
+    files = piper_voice_files(voice_id)
+    onnx = next(f.path for f in files if f.dest.endswith(".onnx"))
+    cfg = next(f.path for f in files if f.dest.endswith(".onnx.json"))
+    return onnx, cfg
+
+
+def piper_voice_ready(voice_id: str) -> bool:
+    files = piper_voice_files(voice_id)
+    return bool(files) and all(f.path.is_file() for f in files)
+
+
+def vosk_ready(lang: str) -> bool:
+    model_dir = config.vosk_model_dir(lang)
+    return model_dir.is_dir() and any(model_dir.iterdir())
+
+
+# ---------------------------------------------------------------- downloading
+
+class DownloadError(Exception):
+    pass
+
+
+class ConsoleProgress:
+    """Single-line text progress bar, redraws only when the percent changes."""
+
+    def __init__(self, width: int = 24) -> None:
+        self._width = width
+        self._last: tuple[str, int] = ("", -1)
+
+    def __call__(self, label: str, done: int, total: int) -> None:
+        pct = int(done * 100 / total) if total > 0 else 0
+        if (label, pct) == self._last and done < total:
+            return
+        self._last = (label, pct)
+        filled = self._width * pct // 100
+        bar = "#" * filled + "." * (self._width - filled)
+        mb = 1024 * 1024
+        print(f"\r  {label}: [{bar}] {pct:3d}% {done / mb:.1f}/{total / mb:.1f} MB", end="", flush=True)
+        if total > 0 and done >= total:
+            print()
+
+
+@contextmanager
+def _http(client: httpx.Client | None) -> Iterator[httpx.Client]:
+    if client is not None:
+        yield client
+        return
+    own = httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30.0, read=60.0))
+    try:
+        yield own
+    finally:
+        own.close()
+
+
+def _download_one(
+    client: httpx.Client, url: str, dst: Path, sha256: str | None, label: str, on_progress: ProgressCb | None
+) -> None:
+    part = dst.with_name(dst.name + ".part")
+    offset = part.stat().st_size if part.exists() else 0
+    headers = {"Range": f"bytes={offset}-"} if offset else {}
+    with client.stream("GET", url, headers=headers) as resp:
+        if resp.status_code == 416 and offset:
+            pass  # the .part file already holds the whole file
+        else:
+            resp.raise_for_status()
+            if offset and resp.status_code != 206:
+                offset = 0  # server ignored Range: restart from zero
+            total = offset + int(resp.headers.get("Content-Length") or 0)
+            done = offset
+            with part.open("ab" if offset else "wb") as f:
+                for chunk in resp.iter_bytes(chunk_size=65536):
+                    f.write(chunk)
+                    done += len(chunk)
+                    if on_progress is not None:
+                        on_progress(label, done, max(total, done))
+    if sha256 is not None and sha256_file(part) != sha256.lower():
+        part.unlink(missing_ok=True)
+        raise DownloadError(f"sha256 mismatch for {url}")
+    part.replace(dst)
+
+
+def download_file(
+    urls: list[str],
+    dst: Path,
+    *,
+    sha256: str | None = None,
+    client: httpx.Client | None = None,
+    on_progress: ProgressCb | None = None,
+    label: str = "",
+) -> None:
+    """Download to dst via the first working url (primary, then mirrors). Resumes dst.part."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    errors: list[str] = []
+    with _http(client) as http:
+        for url in urls:
+            try:
+                _download_one(http, url, dst, sha256, label or dst.name, on_progress)
+                return
+            except (httpx.HTTPError, OSError, DownloadError) as exc:
+                errors.append(f"{url}: {exc}")
+                log.warning("download failed: %s: %s", url, exc)
+    raise DownloadError("; ".join(errors) or "no urls")
+
+
+def _safe_extract(zip_path: Path, target_dir: Path) -> None:
+    root = target_dir.resolve()
+    with zipfile.ZipFile(zip_path) as zf:
+        for member in zf.namelist():
+            if not (root / member).resolve().is_relative_to(root):
+                raise DownloadError(f"unsafe path in zip: {member}")
+        zf.extractall(target_dir)
+
+
+def ensure_vosk_model(
+    lang: str, *, client: httpx.Client | None = None, on_progress: ProgressCb | None = None
+) -> bool:
+    lang = config.normalize_lang(lang)
+    if vosk_ready(lang):
+        return True
+    entry = next(f for f in load_manifest() if f.kind == "vosk" and f.lang == lang)
+    config.MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        download_file(entry.urls, entry.path, sha256=entry.sha256, client=client, on_progress=on_progress, label=entry.id)
+        staging = config.MODELS_DIR / f".extract-{entry.extract_dir}"
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True)
+        _safe_extract(entry.path, staging)
+        shutil.rmtree(config.vosk_model_dir(lang), ignore_errors=True)
+        (staging / entry.extract_dir).replace(config.vosk_model_dir(lang))
+        shutil.rmtree(staging, ignore_errors=True)
+        entry.path.unlink(missing_ok=True)
+    except (DownloadError, OSError, zipfile.BadZipFile) as exc:
+        log.warning("vosk model %s failed: %s", lang, exc)
+        entry.path.unlink(missing_ok=True)
+        return False
+    return vosk_ready(lang)
+
+
+def ensure_piper_voice(
+    voice_id: str, *, client: httpx.Client | None = None, on_progress: ProgressCb | None = None
+) -> bool:
+    files = piper_voice_files(voice_id)
+    if not files:
+        return False
+    try:
+        for f in files:
+            if not f.path.is_file():
+                download_file(f.urls, f.path, sha256=f.sha256, client=client, on_progress=on_progress, label=f.id)
+    except (DownloadError, OSError) as exc:
+        log.warning("piper voice %s failed: %s", voice_id, exc)
+        return False
+    return True
+
+
+_inflight_lock = threading.Lock()
+_inflight: set[str] = set()
+
+
+def _ensure_lang_models(
+    lang: str, client: httpx.Client | None, on_progress: ProgressCb | None, say: bool
+) -> bool:
+    ok = True
+    steps: list[tuple[str, Callable[[], bool], bool]] = [
+        ("vosk", lambda: ensure_vosk_model(lang, client=client, on_progress=on_progress), vosk_ready(lang)),
+        (
+            "voice",
+            lambda: ensure_piper_voice(default_voice_id(lang), client=client, on_progress=on_progress),
+            piper_voice_ready(default_voice_id(lang)),
+        ),
+    ]
+    for key, run, present in steps:
+        if present:
+            continue
+        if say:
+            print(_tr(lang, "model_dl", what=_tr(lang, key)))
+        if not run():
+            ok = False
+            if say:
+                print(_tr(lang, "model_fail", what=_tr(lang, key), err=tr("see_logs", lang)))
+    return ok
+
+
+def ensure_models_for_lang(
+    lang: str,
+    background: bool = False,
+    on_progress: ProgressCb | None = None,
+    on_ready: ReadyCb | None = None,
+    client: httpx.Client | None = None,
+) -> bool:
+    """Make sure the Vosk model and default voice of lang exist.
+
+    Foreground: returns True on success. Background: returns True if a job was started
+    (False if one for this language is already running); on_ready(lang, ok) fires when done.
+    """
+    lang = config.normalize_lang(lang)
+
+    def _job() -> bool:
+        try:
+            ok = _ensure_lang_models(lang, client, on_progress, say=not background)
+        finally:
+            with _inflight_lock:
+                _inflight.discard(lang)
+        if on_ready is not None:
+            on_ready(lang, ok)
+        return ok
+
+    with _inflight_lock:
+        if background and lang in _inflight:
+            return False
+        _inflight.add(lang)
+    if not background:
+        if on_progress is None:
+            on_progress = ConsoleProgress()
+        return _job()
+    threading.Thread(target=_job, name=f"jarvis-models-{lang}", daemon=True).start()
+    return True
+
+
+# ---------------------------------------------------------------- Umbrella + lua
+
+def find_bundled_lua() -> Path | None:
+    for p in (
+        config.APP_DIR / LUA_NAME,
+        config.APP_DIR / "lua" / LUA_NAME,
+        config.BUNDLE_DIR / "lua" / LUA_NAME,
+        config.BUNDLE_DIR / LUA_NAME,
+    ):
         if p.is_file():
             return p
     return None
 
 
-def _find_umbrella_scripts_dirs() -> list[Path]:
+def find_umbrella_scripts_dirs() -> list[Path]:
     appdata = os.environ.get("APPDATA", "")
-    if not appdata:
-        return []
-    root = Path(appdata)
-    if not root.is_dir():
+    root = Path(appdata) if appdata else None
+    if root is None or not root.is_dir():
         return []
     found: list[Path] = []
     try:
-        for entry in root.iterdir():
-            if not entry.is_dir():
-                continue
-            scripts_dir = entry / "scripts"
-            if not scripts_dir.is_dir():
-                continue
-            if any((entry / marker).exists() for marker in ("gui.json", "db.json", "debug.log")):
-                found.append(scripts_dir)
-    except Exception:
+        for entry in sorted(root.iterdir()):
+            scripts = entry / "scripts"
+            if entry.is_dir() and scripts.is_dir() and any((entry / m).exists() for m in UMBRELLA_MARKERS):
+                found.append(scripts)
+    except OSError:
         pass
     return found
 
 
-def auto_install_lua_script() -> None:
-    src = _find_bundled_lua()
+def _ask(prompt: str) -> str:
+    try:
+        return input(prompt).strip()
+    except EOFError:
+        return ""
+
+
+def resolve_umbrella_dir(lang: str, interactive: bool) -> Path | None:
+    env = config.settings.umbrella_dir
+    if env and Path(env).is_dir():
+        return Path(env)
+    saved = str(_read_install_json().get("umbrella_dir", ""))
+    if saved and Path(saved).is_dir():
+        return Path(saved)
+
+    candidates = find_umbrella_scripts_dirs()
+    chosen: Path | None = None
+    if len(candidates) == 1 or (candidates and not interactive):
+        chosen = candidates[0]
+    elif candidates:
+        for i, c in enumerate(candidates, 1):
+            print(f"  {i}. {c}")
+        answer = _ask(_tr(lang, "pick_dir"))
+        chosen = candidates[int(answer) - 1] if answer.isdigit() and 0 < int(answer) <= len(candidates) else candidates[0]
+    elif interactive:
+        answer = _ask(_tr(lang, "ask_dir"))
+        if answer and Path(answer).is_dir():
+            chosen = Path(answer)
+    if chosen is not None:
+        _update_install_json(umbrella_dir=str(chosen))
+    return chosen
+
+
+@dataclass(frozen=True)
+class LuaInstallResult:
+    status: str  # installed | updated | current | no_source | no_umbrella | failed
+    path: Path | None = None
+
+
+def install_lua_script(lang: str, interactive: bool) -> LuaInstallResult:
+    src = find_bundled_lua()
     if src is None:
-        return
+        print(_tr(lang, "lua_no_src"))
+        return LuaInstallResult("no_source")
+    scripts_dir = resolve_umbrella_dir(lang, interactive)
+    if scripts_dir is None:
+        print(_tr(lang, "lua_no_dir", name=LUA_NAME))
+        return LuaInstallResult("no_umbrella")
 
-    scripts_dirs = _find_umbrella_scripts_dirs()
-    if not scripts_dirs:
-        print(f"[J.A.R.V.I.S.] Папка Umbrella не найдена автоматически — скопируйте {src.name} в папку scripts чита вручную.")
-        return
-
-    src_hash = _sha256(src)
-    for scripts_dir in scripts_dirs:
-        dst = scripts_dir / "jarvis_voice.lua"
-        if not dst.exists():
-            if sys.stdin.isatty():
-                try:
-                    ans = input(
-                        f"\n[J.A.R.V.I.S.] Найдена папка скриптов Umbrella:\n  {scripts_dir}\n"
-                        "Установить jarvis_voice.lua автоматически? [Enter = Да / н = Нет]: "
-                    ).strip().lower()
-                except EOFError:
-                    ans = "y"
-                if ans in ("n", "н", "no", "нет"):
-                    continue
-            try:
-                shutil.copy2(src, dst)
-                print(f"[J.A.R.V.I.S.] Скрипт установлен в {dst}")
-                print("[J.A.R.V.I.S.] Нажмите Reload Scripts в меню Umbrella, если Дота уже открыта.")
-            except Exception as exc:
-                print(f"[J.A.R.V.I.S.] Не удалось скопировать скрипт: {exc}")
-        elif _sha256(dst) != src_hash:
-            if sys.stdin.isatty():
-                try:
-                    ans = input(
-                        f"\n[J.A.R.V.I.S.] В папке Umbrella устаревшая версия jarvis_voice.lua:\n  {dst}\n"
-                        "Обновить скрипт автоматически? [Enter = Да / н = Нет]: "
-                    ).strip().lower()
-                except EOFError:
-                    ans = "y"
-                if ans in ("n", "н", "no", "нет"):
-                    continue
-            try:
-                shutil.copy2(src, dst)
-                print(f"[J.A.R.V.I.S.] Скрипт обновлён: {dst}")
-                print("[J.A.R.V.I.S.] Нажмите Reload Scripts в меню Umbrella, если Дота уже открыта.")
-            except Exception as exc:
-                print(f"[J.A.R.V.I.S.] Не удалось обновить скрипт: {exc}")
-        else:
-            print("[J.A.R.V.I.S.] Скрипт jarvis_voice.lua в Umbrella установлен и актуален.")
+    dst = scripts_dir / LUA_NAME
+    try:
+        if dst.is_file() and sha256_file(dst) == sha256_file(src):
+            print(_tr(lang, "lua_current"))
+            return LuaInstallResult("current", dst)
+        existed = dst.is_file()
+        if existed:
+            shutil.copy2(dst, dst.with_name(dst.name + ".backup"))
+        shutil.copy2(src, dst)
+    except OSError as exc:
+        print(_tr(lang, "lua_fail", err=str(exc)))
+        return LuaInstallResult("failed", dst)
+    print(_tr(lang, "lua_update" if existed else "lua_install", path=str(dst)))
+    print(_tr(lang, "enable"))
+    return LuaInstallResult("updated" if existed else "installed", dst)
 
 
-def _download_with_progress(url: str, dst: Path, label: str) -> None:
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_suffix(dst.suffix + ".part")
-    with httpx.Client(follow_redirects=True, timeout=180.0) as client:
-        with client.stream("GET", url) as resp:
-            resp.raise_for_status()
-            total = int(resp.headers.get("Content-Length") or 0)
-            downloaded = 0
-            with tmp.open("wb") as f:
-                for chunk in resp.iter_bytes(chunk_size=65536):
-                    f.write(chunk)
-                    downloaded += len(chunk)
-                    if total > 0:
-                        pct = int(downloaded * 100 / total)
-                        mb_done = downloaded / (1024 * 1024)
-                        mb_all = total / (1024 * 1024)
-                        print(f"\r  {label}: {pct:3d}% ({mb_done:.1f}/{mb_all:.1f} МБ)", end="", flush=True)
-    print()
-    tmp.replace(dst)
+# ---------------------------------------------------------------- entry point
+
+@dataclass
+class SetupResult:
+    lang: str
+    first_run: bool
+    lua: LuaInstallResult
+    models_ok: bool
+    errors: list[str] = field(default_factory=list)
 
 
-def ensure_first_run_models() -> None:
-    MODELS_DIR.mkdir(parents=True, exist_ok=True)
-
-    if not VOSK_MODEL_DIR.exists():
-        print("[J.A.R.V.I.S.] Первый запуск: скачиваю модель отклика на слово «Джарвис» (~45 МБ)...")
-        zip_path = MODELS_DIR / "vosk-model-small-ru-0.22.zip"
-        try:
-            _download_with_progress(VOSK_MODEL_URL, zip_path, "Wake Word RU")
-            with zipfile.ZipFile(zip_path, "r") as zf:
-                zf.extractall(MODELS_DIR)
-            zip_path.unlink(missing_ok=True)
-        except Exception as exc:
-            log.warning("Не удалось скачать модель Vosk (Push-to-Talk всё равно работает): %s", exc)
-            zip_path.unlink(missing_ok=True)
-            if VOSK_MODEL_DIR.exists():
-                shutil.rmtree(VOSK_MODEL_DIR, ignore_errors=True)
-
-    PIPER_DIR.mkdir(parents=True, exist_ok=True)
-    onnx_dst = PIPER_DIR / "ru_RU-dmitri-medium.onnx"
-    json_dst = PIPER_DIR / "ru_RU-dmitri-medium.onnx.json"
-    if not onnx_dst.exists() or not json_dst.exists():
-        print("[J.A.R.V.I.S.] Первый запуск: скачиваю быстрый голос «Дмитрий Турбо» (~60 МБ)...")
-        try:
-            if not json_dst.exists():
-                _download_with_progress(f"{PIPER_DMITRI_BASE}/ru_RU-dmitri-medium.onnx.json", json_dst, "Конфиг голоса")
-            if not onnx_dst.exists():
-                _download_with_progress(f"{PIPER_DMITRI_BASE}/ru_RU-dmitri-medium.onnx", onnx_dst, "Голос Дмитрий")
-        except Exception as exc:
-            log.warning("Не удалось скачать голос Piper (будет использован облачный Neural): %s", exc)
+def create_data_dirs() -> None:
+    for d in (config.DATA_DIR, config.MODELS_DIR, config.MODELS_DIR / "piper", config.META_DIR, config.LOGS_DIR):
+        d.mkdir(parents=True, exist_ok=True)
 
 
-def _version_tuple(tag: str) -> tuple[int, ...]:
-    nums = []
-    for part in tag.lstrip("vV").split("."):
-        digits = "".join(ch for ch in part if ch.isdigit())
-        nums.append(int(digits) if digits else 0)
-    return tuple(nums)
-
-
-def check_github_updates_async() -> None:
-    def _worker() -> None:
-        try:
-            resp = httpx.get(
-                f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
-                headers={"User-Agent": "Jarvis-Dota-Updater"},
-                timeout=4.0,
-            )
-            if resp.status_code != 200:
-                return
-            tag = str(resp.json().get("tag_name") or "").strip()
-            if tag and _version_tuple(tag) > _version_tuple(__version__):
-                print(
-                    f"\n[J.A.R.V.I.S.] Доступна новая версия {tag} (текущая v{__version__}):\n"
-                    f"  https://github.com/{GITHUB_REPO}/releases/latest\n"
-                )
-        except Exception:
-            pass
-
-    threading.Thread(target=_worker, name="jarvis-update-check", daemon=True).start()
+def run_first_time_setup(
+    lang: str | None = None,
+    *,
+    client: httpx.Client | None = None,
+    interactive: bool | None = None,
+    on_progress: ProgressCb | None = None,
+    download_models: bool = True,
+) -> SetupResult:
+    """Create data dirs, install the Lua script into Umbrella, fetch models of the language."""
+    lang = config.normalize_lang(lang or config.settings.language)
+    ask = _is_interactive() if interactive is None else interactive
+    first_run = not config.INSTALL_JSON.exists()
+    errors: list[str] = []
+    try:
+        create_data_dirs()
+        (config.DATA_DIR / ".env").touch(exist_ok=True)
+    except OSError as exc:
+        errors.append(f"data dir: {exc}")
+    lua = install_lua_script(lang, ask)
+    models_ok = True
+    if download_models:
+        models_ok = ensure_models_for_lang(lang, background=False, on_progress=on_progress, client=client)
+        if not models_ok:
+            errors.append("models")
+    _update_install_json(setup_version=1)
+    return SetupResult(lang=lang, first_run=first_run, lua=lua, models_ok=models_ok, errors=errors)

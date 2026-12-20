@@ -368,6 +368,28 @@ local localization = qLocalization.new({
 		jv_stack_sec = "Pull second",
 		jv_stack_sec_tip = "In-game second to attack the camp",
 		jv_cancel_btn = "Cancel active stack",
+		jv_allow_match = "Match search control",
+		jv_allow_match_tip = "Lets Jarvis start, cancel and accept match search by voice",
+		jv_gear_match = "Match settings",
+		jv_auto_accept = "Auto-accept match",
+		jv_auto_accept_tip = "Accepts the found match automatically",
+		jv_confirm_ranked = "Confirm before Ranked",
+		jv_confirm_ranked_tip = "Jarvis asks yes or no before starting a Ranked search by voice",
+		jv_client_version = "Client version (advanced)",
+		jv_client_version_tip = "Dota client version for GC search with mode and region. Leave empty for auto detection",
+		jv_lang = "Jarvis language",
+		jv_lang_tip = "Language of speech recognition, replies and wake word",
+		jv_lang_ru = "Russian",
+		jv_lang_en = "English",
+		jv_voice_en = "Voice (English)",
+		jv_voice_en_tip = "Used when Jarvis language is English",
+		jv_voices_ryan_turbo = "Ryan Turbo (0.1s)",
+		jv_voices_lessac_turbo = "Lessac Turbo (0.1s)",
+		jv_voices_alan_turbo = "Alan British Turbo (0.1s)",
+		jv_voices_guy_edge = "Guy (Neural)",
+		jv_voices_ryan_edge = "Ryan British (Neural)",
+		jv_voices_aria_edge = "Aria (Neural)",
+		jv_update_needed = "Update needed: Lua and server versions differ",
 		jv_st_offline = "Server offline",
 		jv_st_offline_sub = "Run JarvisVoice.exe (Start Jarvis.cmd)",
 		jv_st_idle = "J.A.R.V.I.S.",
@@ -461,6 +483,28 @@ local localization = qLocalization.new({
 		jv_stack_sec = "Секунда удара",
 		jv_stack_sec_tip = "На какой секунде минуты ударить нейтралов",
 		jv_cancel_btn = "Отменить стак",
+		jv_allow_match = "Управление поиском игры",
+		jv_allow_match_tip = "Разрешить Джарвису запускать, отменять и принимать поиск игры по голосу",
+		jv_gear_match = "Настройка поиска",
+		jv_auto_accept = "Авто-принятие игры",
+		jv_auto_accept_tip = "Автоматически принимать найденную игру",
+		jv_confirm_ranked = "Спрашивать перед Ranked",
+		jv_confirm_ranked_tip = "Джарвис переспросит да или нет перед запуском рейтингового поиска голосом",
+		jv_client_version = "Версия клиента (для опытных)",
+		jv_client_version_tip = "Версия клиента Доты для поиска через GC с режимом и регионом. Пусто: определяется само",
+		jv_lang = "Язык Джарвиса",
+		jv_lang_tip = "Язык распознавания речи, ответов и слова активации",
+		jv_lang_ru = "Русский",
+		jv_lang_en = "English",
+		jv_voice_en = "Голос (английский)",
+		jv_voice_en_tip = "Используется, когда язык Джарвиса английский",
+		jv_voices_ryan_turbo = "Райан Турбо (0.1с)",
+		jv_voices_lessac_turbo = "Лессак Турбо (0.1с)",
+		jv_voices_alan_turbo = "Алан Британец Турбо (0.1с)",
+		jv_voices_guy_edge = "Гай (Neural)",
+		jv_voices_ryan_edge = "Райан Британец (Neural)",
+		jv_voices_aria_edge = "Ария (Neural)",
+		jv_update_needed = "Нужно обновление: версии Lua и сервера не совпадают",
 		jv_st_offline = "Сервер не запущен",
 		jv_st_offline_sub = "Запустите JarvisVoice.exe",
 		jv_st_idle = "J.A.R.V.I.S.",
@@ -505,7 +549,7 @@ local localization = qLocalization.new({
 	},
 })
 
-local JV_VERSION = "1.0"
+local JV_VERSION = "1.0.0"
 
 local UI = localization.WrapLibrary(Menu)
 local L = localization.Get
@@ -537,6 +581,25 @@ local K = {
 	REQUEST_TIMEOUT = 3.0,
 	STACK_TICK = 0.20,
 	STACK_TIMEOUT = 75.0,
+	MM_TICK_ACTIVE = 0.05,
+	MM_TICK_IDLE = 0.25,
+	MM_POLL_CACHE = 0.25,
+	MM_FIND_TIMEOUT = 9.0,
+	MM_MAX_CLICKS = 4,
+	MM_CLICK_GAP = 0.4,
+	MM_TAB_WAIT = 1.2,
+	MM_RETRY_GAP = 1.2,
+	MM_FIND_GRACE = 4.0,
+	MM_CANCEL_TIMEOUT = 4.0,
+	MM_CANCEL_UI_WAIT = 1.2,
+	MM_ACCEPT_WINDOW = 2.0,
+	MM_ACCEPT_TIMEOUT = 4.0,
+	MM_ACCEPT_GAP = 1.5,
+	MM_HELLO_WAIT = 3.0,
+	MM_GC_WAIT = 4.0,
+	GC_SEARCH_MAX = 1800.0,
+	UNVERIFIED_PB_DECODERS = { "decodeToJSON", "decode" },
+	JS_CLICK = "(function(){var b=$('#%s');if(b&&b.IsValid&&b.IsValid()&&b.visible!==false&&b.enabled!==false){$.DispatchEvent('Activated',b,'mouse');return;}var c=$.GetContextPanel();if(c&&c.FindChildTraverse){var p=c.FindChildTraverse('%s');if(p&&p.IsValid&&p.IsValid()&&p.visible!==false&&p.enabled!==false){$.DispatchEvent('Activated',p,'mouse');}}})();",
 	IDLE_COLLAPSE_SEC = 9.0,
 	CARD_TIME = 0.16,
 	LOG_WINDOW_SEC = 90.0,
@@ -555,6 +618,15 @@ local K = {
 		"edge_svetlana",
 		"piper_irina",
 	},
+	VOICE_IDS_EN = {
+		"piper_ryan",
+		"piper_lessac",
+		"piper_alan",
+		"edge_guy",
+		"edge_ryan",
+		"edge_aria",
+	},
+	LANGS = { "ru", "en" },
 }
 
 local ui = {}
@@ -624,6 +696,12 @@ local state = {
 	},
 }
 
+local function engine_value(fn, ...)
+	local ok, value = pcall(fn, ...)
+	if ok then return value end
+	return nil
+end
+
 local function dbg_log(text)
 	if ui.debug and ui.debug:Get() then
 		Log.Write("[Jarvis Voice] " .. tostring(text))
@@ -632,7 +710,7 @@ end
 
 local function push_log(cat, text)
 	local now_c = os.clock()
-	local gt = Engine.IsInGame() and GameRules.GetGameTime() or 0.0
+	local gt = engine_value(Engine.IsInGame) and GameRules.GetGameTime() or 0.0
 	local line = string.format("[%.1fs][%s] %s", gt, tostring(cat), tostring(text))
 	local buf = state.flight_logs
 	buf[#buf + 1] = { t = now_c, s = line }
@@ -714,6 +792,19 @@ do
 		"jv_voices_irina_turbo",
 	}, 0)
 	ui.voice:Icon("\u{f028}")
+	ui.voice_en = g_main:Combo("jv_voice_en", {
+		"jv_voices_ryan_turbo",
+		"jv_voices_lessac_turbo",
+		"jv_voices_alan_turbo",
+		"jv_voices_guy_edge",
+		"jv_voices_ryan_edge",
+		"jv_voices_aria_edge",
+	}, 0)
+	ui.voice_en:Icon("\u{f028}")
+	ui.voice_en:ToolTip("jv_voice_en_tip")
+	ui.lang = g_main:Combo("jv_lang", { "jv_lang_ru", "jv_lang_en" }, 0)
+	ui.lang:Icon("\u{f1ab}")
+	ui.lang:ToolTip("jv_lang_tip")
 	ui.voice:ToolTip("jv_voice_tip")
 	local g_voice = ui.voice:Gear("jv_gear_voice")
 	ui.voice_speed = g_voice:Slider("jv_voice_speed", -20, 40, 10, "%+d%%")
@@ -760,6 +851,16 @@ do
 	end)
 	ui.cancel_btn:Icon("\u{f11e}")
 
+	ui.allow_match = g_feat:Switch("jv_allow_match", true, "\u{f002}")
+	ui.allow_match:ToolTip("jv_allow_match_tip")
+	local g_match = ui.allow_match:Gear("jv_gear_match")
+	ui.auto_accept = g_match:Switch("jv_auto_accept", false, "\u{f00c}")
+	ui.auto_accept:ToolTip("jv_auto_accept_tip")
+	ui.confirm_ranked = g_match:Switch("jv_confirm_ranked", true, "\u{f071}")
+	ui.confirm_ranked:ToolTip("jv_confirm_ranked_tip")
+	ui.client_version = g_match:Input("jv_client_version", "", "\u{f129}")
+	ui.client_version:ToolTip("jv_client_version_tip")
+
 	local page_upd = tab:Create("Updates and Logs")
 	local g_upd = page_upd:Create("jv_group_upd", Enum.GroupSide.Left)
 	local g_bug = page_upd:Create("jv_group_bug", Enum.GroupSide.Right)
@@ -797,13 +898,17 @@ local function refresh_disabled()
 	local on = ui.enable:Get()
 	local hud_on = on and ui.hud:Get()
 	local stack_on = on and ui.allow_stack:Get()
+	local match_on = on and ui.allow_match:Get()
 	ui.port:Disabled(not on)
 	ui.sound_fx:Disabled(not on)
 	ui.debug:Disabled(not on)
 	ui.ptt_key:Disabled(not on)
 	ui.wake_word:Disabled(not on)
 	ui.wake_pause:Disabled(not (on and ui.wake_word:Get()))
-	ui.voice:Disabled(not on)
+	local lang_en = ui.lang:Get() == 1
+	ui.voice:Disabled(not on or lang_en)
+	ui.voice_en:Disabled(not on or not lang_en)
+	ui.lang:Disabled(not on)
 	ui.voice_speed:Disabled(not on)
 	ui.voice_pitch:Disabled(not on)
 	ui.voice_test:Disabled(not on)
@@ -817,6 +922,10 @@ local function refresh_disabled()
 	ui.allow_stack:Disabled(not on)
 	ui.stack_sec:Disabled(not stack_on)
 	ui.cancel_btn:Disabled(not stack_on)
+	ui.allow_match:Disabled(not on)
+	ui.auto_accept:Disabled(not on)
+	ui.confirm_ranked:Disabled(not match_on)
+	ui.client_version:Disabled(not match_on)
 	ui.bug_key:Disabled(not on)
 	ui.bug_reveal:Disabled(not on)
 	ui.bug_note:Disabled(not on)
@@ -828,6 +937,8 @@ ui.enable:SetCallback(refresh_disabled, true)
 ui.wake_word:SetCallback(refresh_disabled)
 ui.hud:SetCallback(refresh_disabled)
 ui.allow_stack:SetCallback(refresh_disabled)
+ui.allow_match:SetCallback(refresh_disabled)
+ui.lang:SetCallback(refresh_disabled)
 
 local fonts = {
 	title = Render.LoadFont("Inter", Enum.FontCreate.FONTFLAG_ANTIALIAS, Enum.FontWeight.BOLD),
@@ -835,7 +946,7 @@ local fonts = {
 }
 
 local function get_dota_clock()
-	if not Engine.IsInGame() then return 0.0 end
+	if not engine_value(Engine.IsInGame) then return 0.0 end
 	local t = GameRules.GetDOTATime(false, false)
 	if type(t) ~= "number" or t < 0 then return 0.0 end
 	return t
@@ -863,7 +974,7 @@ local function collect_items(npc)
 end
 
 local function build_telemetry()
-	if not Engine.IsInGame() then
+	if not engine_value(Engine.IsInGame) then
 		return {}
 	end
 	local me = Heroes.GetLocal()
@@ -876,7 +987,7 @@ local function build_telemetry()
 	local my_data = Player.GetTeamData(my_player)
 	local my_tp = Player.GetTeamPlayer(my_player)
 	local my_unit = NPC.GetUnitName(me)
-	local my_name = Engine.GetDisplayNameByUnitName(my_unit) or my_unit
+	local my_name = engine_value(Engine.GetDisplayNameByUnitName, my_unit) or my_unit
 
 	local ab_list = {}
 	for i = 0, 5 do
@@ -928,7 +1039,7 @@ local function build_telemetry()
 			local h = Player.GetAssignedHero(p)
 			local td = Player.GetTeamData(p)
 			local uname = h and NPC.GetUnitName(h) or ""
-			local dname = (uname ~= "" and Engine.GetDisplayNameByUnitName(uname)) or uname
+			local dname = (uname ~= "" and engine_value(Engine.GetDisplayNameByUnitName, uname)) or uname
 			local pname = Player.GetName(p) or ""
 			info.allies[#info.allies + 1] = {
 				player = pname,
@@ -946,7 +1057,7 @@ local function build_telemetry()
 	for _, h in ipairs(Heroes.GetAll()) do
 		if Entity.GetTeamNum(h) ~= my_team and not NPC.IsIllusion(h) then
 			local uname = NPC.GetUnitName(h)
-			local dname = Engine.GetDisplayNameByUnitName(uname) or uname
+			local dname = engine_value(Engine.GetDisplayNameByUnitName, uname) or uname
 			local vis = not Entity.IsDormant(h)
 			info.enemies[#info.enemies + 1] = {
 				hero = dname,
@@ -993,7 +1104,7 @@ local function find_nearest_camp(unit_pos)
 end
 
 local function start_camp_stack()
-	if not Engine.IsInGame() or not ui.allow_stack:Get() then return end
+	if not engine_value(Engine.IsInGame) or not ui.allow_stack:Get() then return end
 	local local_player = Players.GetLocal()
 	local unit = nil
 	if local_player then
@@ -1049,7 +1160,7 @@ end
 local function process_stack()
 	local st = state.stack
 	if not st.active then return end
-	if not Engine.IsInGame() or not ui.allow_stack:Get() then
+	if not engine_value(Engine.IsInGame) or not ui.allow_stack:Get() then
 		st.active = false
 		return
 	end
@@ -1152,7 +1263,7 @@ local function trigger_bug_report(trigger, custom_note)
 	state.last_bug_at = now_c
 	state.bug_seq = state.bug_seq + 1
 
-	local in_game = Engine.IsInGame()
+	local in_game = engine_value(Engine.IsInGame)
 	local hero = in_game and Heroes.GetLocal() or nil
 	local snap = {
 		seq = state.bug_seq,
@@ -1161,7 +1272,7 @@ local function trigger_bug_report(trigger, custom_note)
 		reveal = ui.bug_reveal:Get(),
 		lua_version = JV_VERSION,
 		in_game = in_game,
-		map = in_game and Engine.GetLevelNameShort() or "dashboard",
+		map = in_game and engine_value(Engine.GetLevelNameShort) or "dashboard",
 		dota_time = state.telemetry.dota_time or "0:00",
 		hero = "menu",
 		level = 0,
@@ -1244,6 +1355,401 @@ ui.bug_btn:SetCallback(function()
 	trigger_bug_report("menu_button")
 end)
 
+local mm = {
+	task = nil,
+	status = {},
+	status_at = -10.0,
+	next_tick = 0.0,
+	last_action = "",
+	last_result = "",
+	last_reason = "",
+	result_seq = 0,
+	gc_searching = false,
+	gc_search_at = 0.0,
+	client_version = nil,
+	hello_sent_at = -100.0,
+	last_find_at = -100.0,
+	last_accept_at = -10.0,
+}
+
+function mm.call_bool(fn)
+	if type(fn) ~= "function" then return false end
+	local ok, res = pcall(fn)
+	return ok and res == true
+end
+
+function mm.play_panel()
+	if not (Panorama and Panorama.GetPanelByName) then return nil end
+	local ok, panel = pcall(Panorama.GetPanelByName, "DOTAPlay", true)
+	if not ok or not panel then return nil end
+	local ok_v, valid = pcall(panel.IsValid, panel)
+	if not ok_v or not valid then return nil end
+	return panel
+end
+
+function mm.has_class(panel, name)
+	if not panel then return false end
+	local ok, res = pcall(panel.HasClass, panel, name)
+	return ok and res == true
+end
+
+function mm.poll()
+	local now = os.clock()
+	local play = mm.play_panel()
+	local st = {
+		in_game = mm.call_bool(Engine.IsInGame),
+		in_lobby = mm.call_bool(Engine.IsInLobby),
+		can_accept_match = mm.call_bool(Engine.CanAcceptMatch),
+		panel_ready = play ~= nil,
+		panel_searching = mm.has_class(play, "FindingMatch"),
+		connecting = mm.has_class(play, "Connecting"),
+		play_tab_visible = mm.has_class(play, "PlayTabVisible"),
+		can_reconnect = mm.has_class(play, "CanReconnect"),
+		can_disconnect = mm.has_class(play, "CanDisconnect"),
+	}
+	if st.in_game or st.can_accept_match then mm.gc_searching = false end
+	if mm.gc_searching and (now - mm.gc_search_at) > K.GC_SEARCH_MAX then mm.gc_searching = false end
+	st.gc_searching = mm.gc_searching
+	st.is_searching = st.panel_searching or mm.gc_searching
+	st.voice_queue = ui.allow_match:Get()
+	st.auto_accept = ui.auto_accept:Get()
+	st.confirm_ranked = ui.confirm_ranked:Get()
+	st.busy = mm.task ~= nil
+	st.client_version_known = mm.get_version() ~= nil
+	st.result_seq = mm.result_seq
+	st.last_action = mm.last_action
+	st.last_result = mm.last_result
+	st.last_reason = mm.last_reason
+	mm.status = st
+	mm.status_at = now
+	return st, play
+end
+
+function mm.snapshot()
+	if (os.clock() - mm.status_at) < K.MM_POLL_CACHE and mm.status.panel_ready ~= nil then
+		mm.status.busy = mm.task ~= nil
+		mm.status.result_seq = mm.result_seq
+		mm.status.last_action = mm.last_action
+		mm.status.last_result = mm.last_result
+		mm.status.last_reason = mm.last_reason
+		return mm.status
+	end
+	return (mm.poll())
+end
+
+function mm.get_version()
+	local manual = tonumber(ui.client_version:Get())
+	if manual and manual > 0 then return math.floor(manual) end
+	return mm.client_version
+end
+
+function mm.finish(kind, result, reason)
+	mm.task = nil
+	mm.last_action = kind
+	mm.last_result = result
+	mm.last_reason = reason or ""
+	mm.result_seq = mm.result_seq + 1
+	state.force_sync = true
+	push_log("MM", kind .. " " .. result .. " " .. mm.last_reason)
+end
+
+function mm.click(play, button_id)
+	if not play then return false end
+	local js = string.format(K.JS_CLICK, button_id, button_id)
+	local ok = pcall(Engine.RunScript, js, play)
+	return ok
+end
+
+function mm.send_gc(name, id, json_text)
+	if not (protobuf and protobuf.encodeFromJSON and protobuf.free) then return false end
+	if not (GC and GC.SendMessage) then return false end
+	local ok, sent = pcall(function()
+		local req = protobuf.encodeFromJSON(name, json_text)
+		local success, result = pcall(GC.SendMessage, req.binary, id, req.size)
+		protobuf.free(req.binary)
+		return success and result ~= false
+	end)
+	return ok and sent
+end
+
+function mm.send_gc_stop()
+	return mm.send_gc("CMsgStopFindingMatch", 7036, "{}")
+end
+
+function mm.send_hello()
+	mm.hello_sent_at = os.clock()
+	return mm.send_gc("CMsgClientHello", 4006, '{"engine":1}')
+end
+
+function mm.build_start_json(cmd, version)
+	local modes = 0
+	for _, id in ipairs(cmd.mode_ids or {}) do
+		modes = modes | (1 << math.floor(tonumber(id) or 0))
+	end
+	local groups = 0
+	for _, bit in ipairs(cmd.region_bits or {}) do
+		groups = groups | (1 << math.floor(tonumber(bit) or 0))
+	end
+	return string.format(
+		'{"matchgroups":%d,"game_modes":%d,"match_type":%d,"lane_selection_flags":%d,"client_version":%d}',
+		groups,
+		modes,
+		math.floor(tonumber(cmd.match_type) or 0),
+		math.floor(tonumber(cmd.lane_flags) or 0),
+		version
+	)
+end
+
+function mm.wants_gc(cmd)
+	if type(cmd) ~= "table" then return false end
+	return type(cmd.mode_ids) == "table" and #cmd.mode_ids > 0 and type(cmd.region_bits) == "table" and #cmd.region_bits > 0
+end
+
+function mm.decode_field(buf, size, msg_name, field)
+	if not buf or not protobuf then return nil end
+	for _, fn_name in ipairs(K.UNVERIFIED_PB_DECODERS) do
+		local fn = protobuf[fn_name]
+		if type(fn) == "function" then
+			local ok, data = pcall(fn, msg_name, buf, size)
+			if ok then
+				if type(data) == "string" then data = j_decode(data) end
+				if type(data) == "table" and data[field] ~= nil then return data[field] end
+			end
+		end
+	end
+	return nil
+end
+
+function mm.capture_version(buf, size, msg_name)
+	local field = msg_name == "CMsgClientWelcome" and "version" or "client_version"
+	local v = tonumber(mm.decode_field(buf, size, msg_name, field))
+	if v and v > 0 then
+		mm.client_version = math.floor(v)
+		push_log("MM", "Client version captured " .. tostring(mm.client_version))
+	end
+end
+
+function mm.on_gc(msg)
+	if type(msg) ~= "table" then return end
+	local id = tonumber(msg.msg_type) or 0
+	if id == 8055 then
+		local raw = mm.decode_field(msg.binary_buffer_recv, msg.size, "CMsgStartFindingMatchResult", "result")
+		local code = tonumber(raw)
+		if raw == "k_EStartFindingMatchResult_OK" then code = 1 end
+		if raw == "k_EStartFindingMatchResult_AlreadySearching" then code = 2 end
+		local rejected = (code and code >= 100) or (type(raw) == "string" and raw:match("^k_EStartFindingMatchResult_") and not code and raw ~= "k_EStartFindingMatchResult_Invalid")
+		push_log("MM", "GC start result 8055 " .. tostring(code or (rejected and "rejected" or "unknown")))
+		local task = mm.task
+		if not task or (task.phase ~= "gc_wait" and not task.pending_gc) then return end
+		if code == 1 or code == 2 then
+			mm.gc_searching = true
+			mm.gc_search_at = os.clock()
+			mm.status_at = -1
+			if not task.pending_gc then
+				return mm.finish("find_match", "ok", code == 1 and "gc_started" or "already_searching")
+			end
+			task.pending_gc = false
+		elseif rejected then
+			if task.pending_gc then
+				task.pending_gc = false
+			else
+				return mm.finish("find_match", "failed", "gc_rejected")
+			end
+		end
+	elseif id == 4004 then
+		mm.capture_version(msg.binary_buffer_recv, msg.size, "CMsgClientWelcome")
+	elseif id == 7033 then
+		mm.capture_version(msg.binary_buffer_send, msg.size, "CMsgStartFindingMatch")
+	end
+end
+
+function mm.run_find(task, st, play, now)
+	if st.in_game then return mm.finish("find_match", "blocked", "in_game") end
+	if st.can_accept_match then return mm.finish("find_match", "blocked", "can_accept") end
+	if st.can_reconnect then return mm.finish("find_match", "blocked", "can_reconnect") end
+	if st.connecting then return mm.finish("find_match", "blocked", "connecting") end
+	if task.phase == "start" then
+		if st.is_searching then return mm.finish("find_match", "ok", "already_searching") end
+		mm.last_find_at = now
+		task.deadline = now + K.MM_FIND_TIMEOUT
+		task.tab_open = st.play_tab_visible
+		task.last_click_at = 0.0
+		task.phase = "ui"
+		if mm.wants_gc(task.cmd) then
+			task.phase = "gc_prepare"
+		elseif type(task.cmd) == "table" and (task.cmd.mode_ids or task.cmd.region_bits) then
+			task.dropped = true
+		end
+	end
+	if task.phase == "gc_prepare" then
+		local version = mm.get_version()
+		if version then
+			task.version = version
+			task.phase = "gc_send"
+		else
+			if not task.hello_at then
+				task.hello_at = now
+				mm.send_hello()
+			end
+			if (now - task.hello_at) < K.MM_HELLO_WAIT then return end
+			task.dropped = true
+			task.phase = "ui"
+		end
+	end
+	if task.phase == "gc_send" then
+		local json_text = mm.build_start_json(task.cmd, task.version)
+		if mm.send_gc("CMsgStartFindingMatch", 7033, json_text) then
+			task.phase = "gc_wait"
+			task.gc_sent_at = now
+			push_log("MM", "GC start sent " .. json_text)
+			return
+		end
+		task.dropped = true
+		task.phase = "ui"
+	end
+	if task.phase == "gc_wait" then
+		if mm.gc_searching or st.panel_searching then return mm.finish("find_match", "ok", "gc_started") end
+		if (now - task.gc_sent_at) >= K.MM_GC_WAIT then
+			return mm.finish("find_match", "failed", "gc_unconfirmed")
+		end
+		return
+	end
+	if st.is_searching then
+		return mm.finish("find_match", "ok", task.dropped and "params_not_applied" or "ui_started")
+	end
+	if not st.panel_ready then return mm.finish("find_match", "failed", "no_panel") end
+	if now > task.deadline then
+		return mm.finish("find_match", "failed", task.clicks > 0 and "no_effect" or "timeout")
+	end
+	if now < task.next_at or task.clicks >= K.MM_MAX_CLICKS then return end
+	local due = task.clicks == 0
+	if task.clicks == 1 and not task.tab_open then
+		due = st.play_tab_visible or (now - task.first_click_at) > K.MM_TAB_WAIT
+	elseif task.clicks >= 1 then
+		due = (now - task.last_click_at) > K.MM_RETRY_GAP
+	end
+	if not due then return end
+	local ok = mm.click(play, "PlayButton")
+	task.clicks = task.clicks + 1
+	task.last_click_at = now
+	if task.clicks == 1 then task.first_click_at = now end
+	task.next_at = now + K.MM_CLICK_GAP
+	push_log("MM", "Play click " .. tostring(task.clicks) .. " ok=" .. tostring(ok))
+	local st2 = mm.poll()
+	if st2.is_searching then
+		mm.finish("find_match", "ok", task.dropped and "params_not_applied" or "ui_started")
+	end
+end
+
+function mm.run_cancel(task, st, play, now)
+	if task.phase == "start" then
+		if st.in_game then return mm.finish("cancel_match", "blocked", "in_game") end
+		task.phase = "wait_search"
+	end
+	if task.phase == "wait_search" then
+		if st.is_searching then
+			task.phase = "cancel"
+			task.deadline = now + K.MM_CANCEL_TIMEOUT
+		elseif (now - mm.last_find_at) < K.MM_FIND_GRACE then
+			return
+		else
+			if task.pending_gc then
+				local sent = mm.send_gc_stop()
+				return mm.finish("cancel_match", sent and "ok" or "failed", sent and "cancelled" or "cancel_failed")
+			end
+			return mm.finish("cancel_match", "ok", "not_searching")
+		end
+	end
+	if not st.is_searching then
+		mm.gc_searching = false
+		return mm.finish("cancel_match", "ok", "cancelled")
+	end
+	if now > task.deadline then return mm.finish("cancel_match", "failed", "cancel_failed") end
+	if st.panel_searching and st.panel_ready and not task.ui_at then
+		mm.click(play, "CancelSearchButton")
+		task.ui_at = now
+		push_log("MM", "Cancel click")
+		local after = mm.poll()
+		if not after.is_searching then return mm.finish("cancel_match", "ok", "cancelled") end
+		return
+	end
+	local ui_waited = task.ui_at and (now - task.ui_at) > K.MM_CANCEL_UI_WAIT
+	if (ui_waited or not st.panel_searching) and not task.gc_at then
+		task.gc_at = now
+		local sent = mm.send_gc_stop()
+		push_log("MM", "GC stop sent " .. tostring(sent))
+		if sent and not st.panel_searching then
+			mm.gc_searching = false
+			mm.status_at = -1
+			return mm.finish("cancel_match", "ok", "cancelled")
+		end
+	end
+end
+
+function mm.run_accept(task, st, now)
+	if task.phase == "start" then
+		if st.in_game then return mm.finish("accept_match", "blocked", "in_game") end
+		task.phase = "wait"
+		task.window_until = now + K.MM_ACCEPT_WINDOW
+		task.deadline = now + K.MM_ACCEPT_TIMEOUT
+	end
+	if st.can_accept_match then
+		if now >= task.next_at then
+			local ok, accepted = pcall(Engine.AcceptMatch, 1)
+			mm.last_accept_at = now
+			task.next_at = now + 0.5
+			if ok and accepted ~= false then
+				mm.gc_searching = false
+				return mm.finish("accept_match", "ok", "accepted")
+			end
+		end
+	elseif now > task.window_until then
+		return mm.finish("accept_match", "blocked", "nothing_to_accept")
+	end
+	if now > task.deadline then return mm.finish("accept_match", "failed", "accept_failed") end
+end
+
+function mm.run_task(now)
+	local task = mm.task
+	if not task then return end
+	local st, play = mm.poll()
+	if task.kind == "find_match" then
+		mm.run_find(task, st, play, now)
+	elseif task.kind == "cancel_match" then
+		mm.run_cancel(task, st, play, now)
+	elseif task.kind == "accept_match" then
+		mm.run_accept(task, st, now)
+	end
+end
+
+function mm.request(kind, cmd)
+	local pending_gc = kind == "cancel_match" and mm.task and mm.task.phase == "gc_wait"
+	if mm.task then push_log("MM", "Preempt " .. mm.task.kind) end
+	local now = os.clock()
+	mm.task = { kind = kind, cmd = cmd, pending_gc = pending_gc, phase = "start", started = now, next_at = now, clicks = 0, first_click_at = 0.0 }
+	mm.next_tick = now + K.MM_TICK_ACTIVE
+	mm.run_task(now)
+end
+
+function mm.tick()
+	local now = os.clock()
+	if now < mm.next_tick then return end
+	if mm.task then
+		mm.next_tick = now + K.MM_TICK_ACTIVE
+		mm.run_task(now)
+		return
+	end
+	if not ui.auto_accept:Get() then return end
+	mm.next_tick = now + K.MM_TICK_IDLE
+	if (now - mm.last_accept_at) < K.MM_ACCEPT_GAP then return end
+	if not mm.call_bool(Engine.CanAcceptMatch) then return end
+	mm.last_accept_at = now
+	local ok, accepted = pcall(Engine.AcceptMatch, 1)
+	ok = ok and accepted ~= false
+	if ok then mm.gc_searching = false end
+	mm.finish("accept_auto", ok and "ok" or "failed", ok and "auto" or "accept_failed")
+end
+
 local function handle_commands(cmds)
 	if type(cmds) ~= "table" then return end
 	for _, cmd in ipairs(cmds) do
@@ -1257,18 +1763,25 @@ local function handle_commands(cmds)
 					local clean = sanitize_chat(cmd.text)
 					if clean ~= "" then
 						if cmd.channel == "all" then
-							Engine.ExecuteCommand('say "' .. clean .. '"')
+							engine_value(Engine.ExecuteCommand, 'say "' .. clean .. '"')
 						else
-							Engine.ExecuteCommand('say_team "' .. clean .. '"')
+							engine_value(Engine.ExecuteCommand, 'say_team "' .. clean .. '"')
 						end
 					end
 				elseif action == "stack_camp" and ui.allow_stack:Get() then
 					start_camp_stack()
+				elseif action == "find_match" or action == "cancel_match" or action == "accept_match" then
+					if ui.allow_match:Get() then
+						mm.request(action, cmd)
+					else
+						mm.finish(action, "blocked", "voice_disabled")
+					end
+
 				elseif action == "cancel" then
 					state.stack.active = false
 					state.stack.phase = "idle"
 				elseif action == "quickbuy" and cmd.item then
-					Engine.SetQuickBuy(tostring(cmd.item), true)
+					engine_value(Engine.SetQuickBuy, tostring(cmd.item), true)
 				elseif action == "bug_report" then
 					trigger_bug_report("voice", cmd.comment)
 				end
@@ -1298,18 +1811,23 @@ local function send_sync(ptt_now, force)
 	local bug_payload = state.pending_bug_report
 	state.pending_bug_report = nil
 
-	local voice_idx = ui.voice:Get() + 1
+	local lang_code = K.LANGS[ui.lang:Get() + 1] or "ru"
+	local voice_pool = lang_code == "en" and K.VOICE_IDS_EN or K.VOICE_IDS
+	local voice_idx = (lang_code == "en" and ui.voice_en:Get() or ui.voice:Get()) + 1
+	state.telemetry.menu = mm.snapshot()
 	local body_tbl = {
 		ptt = ptt_now,
 		wake_enabled = ui.wake_word:Get(),
 		wake_silence_sec = ui.wake_pause:Get(),
 		voice_spy_enabled = ui.voice_spy:Get(),
-		voice_id = K.VOICE_IDS[voice_idx] or "piper_dmitri",
+		voice_id = voice_pool[voice_idx] or voice_pool[1],
+		lang = lang_code,
+		lua_version = JV_VERSION,
 		voice_speed = ui.voice_speed:Get(),
 		voice_pitch = ui.voice_pitch:Get(),
 		test_voice_seq = state.test_voice_seq,
 		open_logs_seq = state.open_logs_seq,
-		in_game = Engine.IsInGame(),
+		in_game = engine_value(Engine.IsInGame) == true,
 		last_ack_id = state.last_ack_id,
 		game = state.telemetry,
 		lua_logs = logs_batch,
@@ -1351,6 +1869,12 @@ local function send_sync(ptt_now, force)
 		state.status = tostring(data.status or "idle")
 		state.title = tostring(data.title or "")
 		state.subtitle = tostring(data.subtitle or "")
+		local server_major = tostring(data.server_version or ""):match("^(%d+)")
+		state.version_mismatch = server_major ~= nil and server_major ~= JV_VERSION:match("^(%d+)")
+		if state.version_mismatch then
+			state.title = "J.A.R.V.I.S."
+			state.subtitle = L("jv_update_needed")
+		end
 		state.audio_level = tonumber(data.audio_level) or 0.0
 		if data.last_bug_file and data.last_bug_file ~= "" and data.last_bug_file ~= state.shown_bug_file then
 			state.shown_bug_file = tostring(data.last_bug_file)
@@ -1437,7 +1961,7 @@ end
 
 local function draw_arc_reactor_hud()
 	if not ui.hud:Get() then return end
-	if ui.hud_match_only:Get() and not Engine.IsInGame() then return end
+	if ui.hud_match_only:Get() and not engine_value(Engine.IsInGame) then return end
 
 	load_hud_pos()
 	local dt = math.min(0.1, GlobalVars.GetAbsFrameTime())
@@ -1567,7 +2091,7 @@ local function draw_arc_reactor_hud()
 	local nuc_r = (5.5 + state.smooth_level * 3.2) * scale
 	Render.FilledCircle(center, nuc_r, Color(r, g, b, 245), 0.0, 1.0, 24)
 
-	if state.stack.active and Engine.IsInGame() and state.stack.center then
+	if state.stack.active and engine_value(Engine.IsInGame) and state.stack.center then
 		local sp, vis = Render.WorldToScreen(state.stack.center)
 		if vis then
 			local pill_txt = string.format(L("jv_stack_world"), state.stack.target_sec)
@@ -1900,8 +2424,18 @@ end
 
 local script = {}
 
+function script.OnGCMessage(msg)
+	pcall(mm.on_gc, msg)
+	return true
+end
+
 function script.OnFrame()
 	if not ui.enable:Get() then return end
+	local ok_mm, err_mm = pcall(mm.tick)
+	if not ok_mm and err_mm ~= state.tick_error then
+		state.tick_error = err_mm
+		push_log("ERR", "mm: " .. tostring(err_mm))
+	end
 	if state.dragging then
 		local mx, my = Input.GetCursorPos()
 		local screen = Render.ScreenSize()
@@ -1931,7 +2465,7 @@ function script.OnUpdateEx()
 		state.force_sync = false
 		push_log("PTT", ptt_now and "down" or "up")
 		if ui.sound_fx:Get() then
-			Engine.PlayVol(ptt_now and "sounds/ui/buttonclick.vsnd_c" or "sounds/ui/buttonclickrelease.vsnd_c", 0.14)
+			engine_value(Engine.PlayVol, ptt_now and "sounds/ui/buttonclick.vsnd_c" or "sounds/ui/buttonclickrelease.vsnd_c", 0.14)
 		end
 		send_sync(ptt_now, true)
 	elseif state.force_sync then
@@ -1949,7 +2483,7 @@ end
 
 function script.OnKeyEvent(data)
 	if not ui.enable:Get() or not ui.hud:Get() then return true end
-	if ui.hud_match_only:Get() and not Engine.IsInGame() then return true end
+	if ui.hud_match_only:Get() and not engine_value(Engine.IsInGame) then return true end
 	if data.key ~= Enum.ButtonCode.KEY_MOUSE1 then return true end
 
 	load_hud_pos()
@@ -2004,6 +2538,8 @@ function script.OnPostReceivedNetMessage(msg)
 end
 
 function script.OnGameEnd()
+	mm.task = nil
+	mm.gc_searching = false
 	state.stack.active = false
 	state.stack.phase = "idle"
 	state.recent_chat = {}

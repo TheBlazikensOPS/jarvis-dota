@@ -1,0 +1,22 @@
+[
+ {
+  "hero_id": 2,
+  "games_played": 400,
+  "wins": 180
+ },
+ {
+  "hero_id": 26,
+  "games_played": 300,
+  "wins": 135
+ },
+ {
+  "hero_id": 35,
+  "games_played": 500,
+  "wins": 260
+ },
+ {
+  "hero_id": 28,
+  "games_played": 10,
+  "wins": 1
+ }
+]

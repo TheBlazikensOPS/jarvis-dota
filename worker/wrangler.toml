@@ -1,0 +1,51 @@
+name = "jarvis-proxy"
+main = "src/index.ts"
+compatibility_date = "2025-01-15"
+
+# Secrets (NOT stored here): GROQ_API_KEY, GEMINI_API_KEY, STRATZ_TOKEN
+#   wrangler secret put GROQ_API_KEY
+#   wrangler secret put GEMINI_API_KEY
+#   wrangler secret put STRATZ_TOKEN
+
+[durable_objects]
+bindings = [{ name = "LIMITER", class_name = "Limiter" }]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Limiter"]
+
+[observability]
+enabled = true
+
+# Runtime config. Missing keys fall back to defaults in src/config.ts.
+# Change the value and run `wrangler deploy` (no client release needed).
+[vars]
+CONFIG_JSON = '''
+{
+  "min_client_version": "1.0.0",
+  "models": [
+    {"name": "gemini-flash", "provider": "gemini", "id": "gemini-3-flash-preview"},
+    {"name": "gemini-3.5-flash-lite", "provider": "gemini", "id": "gemini-3.5-flash-lite"},
+    {"name": "gemini-flash-lite", "provider": "gemini", "id": "gemini-3.1-flash-lite-preview"},
+    {"name": "gpt-oss-120b", "provider": "groq", "id": "openai/gpt-oss-120b"},
+    {"name": "gpt-oss-20b", "provider": "groq", "id": "openai/gpt-oss-20b"}
+  ],
+  "stt_model": "whisper-large-v3-turbo",
+  "limits": {
+    "stt_per_install_day": 40,
+    "chat_per_install_day": 200,
+    "stratz_per_install_day": 300,
+    "stt_per_ip_day": 60,
+    "chat_per_ip_day": 600,
+    "stratz_per_ip_day": 900,
+    "stt_global_per_day": 1800,
+    "chat_global_per_day": 1200,
+    "stratz_global_per_day": 2000
+  },
+  "flags": {"stratz": false, "kill_switch": false},
+  "max_tokens_cap": 1200,
+  "stt_max_bytes": 1048576,
+  "chat_max_body_bytes": 262144,
+  "stratz_cache_ttl_s": 21600
+}
+'''

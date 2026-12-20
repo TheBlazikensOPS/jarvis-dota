@@ -2,33 +2,58 @@ from __future__ import annotations
 
 import os
 import sys
-import webbrowser
+import uuid
+import json
 from pathlib import Path
 
-import httpx
-from dotenv import load_dotenv, set_key
+from dotenv import load_dotenv
 
 IS_FROZEN = getattr(sys, "frozen", False)
 APP_DIR = Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__).resolve().parent.parent
 BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", APP_DIR))
-
 PROJECT_DIR = APP_DIR
-ENV_PATH = APP_DIR / ".env"
-MODELS_DIR = APP_DIR / "models"
-VOSK_MODEL_DIR = MODELS_DIR / "vosk-model-small-ru-0.22"
-VOSK_MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip"
 
+
+def _default_data_dir() -> Path:
+    override = os.environ.get("JARVIS_HOME", "").strip()
+    if override:
+        return Path(override)
+    local = os.environ.get("LOCALAPPDATA", "").strip()
+    if local:
+        return Path(local) / "JarvisVoice"
+    return Path.home() / ".local" / "share" / "JarvisVoice"
+
+
+DATA_DIR = _default_data_dir()
+ENV_PATH = DATA_DIR / ".env"
+INSTALL_JSON = DATA_DIR / "install.json"
+MODELS_DIR = DATA_DIR / "models"
+META_DIR = DATA_DIR / "meta"
+LOGS_DIR = DATA_DIR / "logs"
+QUEUE_PREFS_PATH = DATA_DIR / "queue_prefs.json"
+
+SUPPORTED_LANGS = ("ru", "en")
+DEFAULT_LANG = "ru"
+
+DEFAULT_PROXY_URL = "https://jarvis-proxy.theblazikensops.workers.dev"
+PROXY_URL_UNVERIFIED = False
+
+VOSK_MODELS: dict[str, tuple[str, str]] = {
+    "ru": ("vosk-model-small-ru-0.22", "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip"),
+    "en": ("vosk-model-small-en-us-0.15", "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"),
+}
 
 DEFAULT_GEMINI_MODELS = (
-    "gemini-3.5-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
     "gemini-3-flash-preview",
+    "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite-preview",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
+)
+DEFAULT_GROQ_MODELS = (
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
 )
 
+GROQ_KEYS_URL = "https://console.groq.com/keys"
 GEMINI_KEYS_URL = "https://aistudio.google.com/apikey"
 GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/openai/models"
 
@@ -36,6 +61,42 @@ GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/openai/mod
 def reload_settings() -> None:
     if ENV_PATH.exists():
         load_dotenv(ENV_PATH, override=True)
+
+
+def normalize_lang(value: object) -> str:
+    low = str(value or "").strip().lower()
+    return low if low in SUPPORTED_LANGS else DEFAULT_LANG
+
+
+def _flag(name: str, default: bool) -> bool:
+    raw = os.getenv(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw in {"1", "true", "yes", "on"}
+
+
+def _int(name: str, default: int, lo: int, hi: int) -> int:
+    try:
+        return max(lo, min(hi, int(os.getenv(name, str(default)))))
+    except ValueError:
+        return default
+
+
+def get_install_id() -> str:
+    try:
+        data = json.loads(INSTALL_JSON.read_text(encoding="utf-8"))
+        value = str(data.get("install_id", ""))
+        if str(uuid.UUID(value)) == value.lower():
+            return value.lower()
+    except Exception:
+        pass
+    new_id = str(uuid.uuid4())
+    try:
+        INSTALL_JSON.parent.mkdir(parents=True, exist_ok=True)
+        INSTALL_JSON.write_text(json.dumps({"install_id": new_id}), encoding="utf-8")
+    except OSError:
+        pass
+    return new_id
 
 
 reload_settings()
@@ -55,6 +116,20 @@ class Settings:
         return os.getenv("OPENROUTER_API_KEY", "").strip()
 
     @property
+    def has_own_key(self) -> bool:
+        return bool(self.groq_api_key or self.gemini_api_key)
+
+    @property
+    def proxy_url(self) -> str:
+        return os.getenv("JARVIS_PROXY_URL", DEFAULT_PROXY_URL).strip().rstrip("/")
+
+    @property
+    def use_proxy(self) -> bool:
+        if not self.proxy_url:
+            return False
+        return not self.has_own_key
+
+    @property
     def llm_provider(self) -> str:
         value = os.getenv("LLM_PROVIDER", "auto").strip().lower()
         return value if value in {"auto", "groq"} else "auto"
@@ -67,194 +142,39 @@ class Settings:
 
     @property
     def port(self) -> int:
-        try:
-            return int(os.getenv("JARVIS_PORT", "8765"))
-        except ValueError:
-            return 8765
+        return _int("JARVIS_PORT", 8765, 1024, 65535)
+
+    @property
+    def language(self) -> str:
+        return normalize_lang(os.getenv("JARVIS_LANG", DEFAULT_LANG))
 
     @property
     def wake_word(self) -> str:
-        return os.getenv("WAKE_WORD", "джарвис").strip().lower() or "джарвис"
-
-    @property
-    def tts_voice(self) -> str:
-        return os.getenv("TTS_VOICE", "ru-RU-DmitryNeural").strip() or "ru-RU-DmitryNeural"
-
-    @property
-    def tts_rate(self) -> str:
-        return os.getenv("TTS_RATE", "+8%").strip() or "+8%"
-
-    @property
-    def tts_pitch(self) -> str:
-        return os.getenv("TTS_PITCH", "-4Hz").strip() or "-4Hz"
+        return os.getenv("WAKE_WORD", "").strip().lower()
 
     @property
     def loopback_seconds(self) -> int:
-        try:
-            return max(5, min(30, int(os.getenv("LOOPBACK_SECONDS", "16"))))
-        except ValueError:
-            return 16
+        return _int("LOOPBACK_SECONDS", 16, 5, 30)
+
+    @property
+    def auto_update_exe(self) -> bool:
+        return _flag("AUTO_UPDATE_EXE", True)
+
+    @property
+    def experimental_queue(self) -> bool:
+        return _flag("JARVIS_EXPERIMENTAL_QUEUE", False)
+
+    @property
+    def umbrella_dir(self) -> str:
+        return os.getenv("JARVIS_UMBRELLA_DIR", "").strip()
 
 
 settings = Settings()
 
 
-def _validate_groq_key(key: str) -> tuple[bool, str]:
-    try:
-        resp = httpx.get(
-            "https://api.groq.com/openai/v1/models",
-            headers={"Authorization": f"Bearer {key}"},
-            timeout=6.0,
-        )
-        if resp.status_code == 200:
-            return True, ""
-        if resp.status_code == 401:
-            return False, "Ключ отклонён сервером Groq (HTTP 401). Проверьте, что скопировали весь ключ gsk_..."
-        return True, f"Сервер ответил HTTP {resp.status_code}, но ключ сохранён."
-    except Exception:
-        return True, "Не удалось проверить ключ онлайн, сохраняю как есть."
+def vosk_model_dir(lang: str) -> Path:
+    return MODELS_DIR / VOSK_MODELS[normalize_lang(lang)][0]
 
 
-def ensure_api_key() -> None:
-    if settings.groq_api_key or settings.gemini_api_key or settings.openrouter_api_key:
-        return
-    if not sys.stdin.isatty():
-        return
-
-    print("\n" + "=" * 60)
-    print("  ПЕРВЫЙ ЗАПУСК: нужен бесплатный ключ Groq API")
-    print("=" * 60)
-    print("  1. Откройте сайт: https://console.groq.com/keys")
-    print("  2. Войдите через Google и нажмите 'Create API Key'")
-    print("  3. Скопируйте ключ (начинается с gsk_...)")
-    print("=" * 60)
-
-    while True:
-        try:
-            entered = input("\nНажмите Enter, чтобы открыть сайт Groq в браузере (или сразу вставьте ключ gsk_...): ").strip()
-        except EOFError:
-            return
-
-        if not entered:
-            try:
-                webbrowser.open("https://console.groq.com/keys")
-            except Exception:
-                pass
-            try:
-                entered = input("Вставьте скопированный ключ gsk_... и нажмите Enter: ").strip()
-            except EOFError:
-                return
-
-        if not entered:
-            print("[J.A.R.V.I.S.] Ключ не введён. Попробуйте ещё раз.")
-            continue
-
-        ok, msg = _validate_groq_key(entered)
-        if not ok:
-            print(f"[J.A.R.V.I.S.] {msg}")
-            continue
-
-        if msg:
-            print(f"[J.A.R.V.I.S.] {msg}")
-
-        if not ENV_PATH.exists():
-            ENV_PATH.write_text(
-                "GROQ_API_KEY=\nJARVIS_PORT=8765\nWAKE_WORD=джарвис\nLOOPBACK_SECONDS=16\n",
-                encoding="utf-8",
-            )
-        set_key(str(ENV_PATH), "GROQ_API_KEY", entered, quote_mode="never")
-        reload_settings()
-        print("[J.A.R.V.I.S.] Ключ проверен и сохранён в .env!\n")
-        return
-
-
-def _validate_gemini_key(key: str) -> tuple[bool, str]:
-    try:
-        resp = httpx.get(
-            GEMINI_MODELS_URL,
-            headers={"Authorization": f"Bearer {key}"},
-            timeout=8.0,
-        )
-        if resp.status_code == 200:
-            return True, ""
-        body = resp.text.lower()
-        if "location" in body and "not supported" in body:
-            return True, "Gemini недоступен в вашем регионе без VPN. Ключ сохранён, пока Джарвис будет отвечать через Groq."
-        if resp.status_code in (400, 401, 403):
-            return False, f"Ключ отклонён сервером Google (HTTP {resp.status_code}). Проверьте, что скопировали весь ключ AIza..."
-        return True, f"Сервер ответил HTTP {resp.status_code}, но ключ сохранён."
-    except Exception:
-        return True, "Не удалось проверить ключ онлайн, сохраняю как есть."
-
-
-def _ensure_env_file() -> None:
-    if not ENV_PATH.exists():
-        ENV_PATH.write_text(
-            "GROQ_API_KEY=\nGEMINI_API_KEY=\nJARVIS_PORT=8765\nWAKE_WORD=джарвис\nLOOPBACK_SECONDS=16\n",
-            encoding="utf-8",
-        )
-
-
-def ensure_gemini_key() -> None:
-    if settings.gemini_api_key:
-        return
-    if os.getenv("GEMINI_PROMPTED", "").strip():
-        return
-    if not sys.stdin.isatty():
-        return
-
-    print("\n" + "=" * 60)
-    print("  ДОПОЛНИТЕЛЬНО (по желанию): бесплатный ключ Gemini")
-    print("=" * 60)
-    print("  С ним Джарвис отвечает умнее и не упирается в лимиты Groq.")
-    print("  Работает бесплатно, карта не нужна.")
-    print(f"  1. Откройте {GEMINI_KEYS_URL}")
-    print("  2. Войдите через Google и нажмите 'Create API key'")
-    print("  3. Скопируйте ключ (начинается с AIza...)")
-    print("  Если Gemini недоступен в вашей стране, нужен VPN, иначе пропустите.")
-    print("=" * 60)
-
-    _ensure_env_file()
-    while True:
-        try:
-            entered = input("\nEnter = открыть сайт, вставьте ключ AIza... или введите 0, чтобы пропустить: ").strip()
-        except EOFError:
-            return
-
-        if entered == "0":
-            set_key(str(ENV_PATH), "GEMINI_PROMPTED", "1", quote_mode="never")
-            reload_settings()
-            print("[J.A.R.V.I.S.] Хорошо, работаем на Groq. Ключ Gemini можно добавить позже в файл .env (GEMINI_API_KEY).\n")
-            return
-
-        if not entered:
-            try:
-                webbrowser.open(GEMINI_KEYS_URL)
-            except Exception:
-                pass
-            try:
-                entered = input("Вставьте скопированный ключ AIza... и нажмите Enter (или 0, чтобы пропустить): ").strip()
-            except EOFError:
-                return
-            if entered == "0":
-                set_key(str(ENV_PATH), "GEMINI_PROMPTED", "1", quote_mode="never")
-                reload_settings()
-                print("[J.A.R.V.I.S.] Хорошо, работаем на Groq.\n")
-                return
-
-        if not entered:
-            print("[J.A.R.V.I.S.] Ключ не введён. Попробуйте ещё раз.")
-            continue
-
-        ok, msg = _validate_gemini_key(entered)
-        if not ok:
-            print(f"[J.A.R.V.I.S.] {msg}")
-            continue
-        if msg:
-            print(f"[J.A.R.V.I.S.] {msg}")
-
-        set_key(str(ENV_PATH), "GEMINI_API_KEY", entered, quote_mode="never")
-        set_key(str(ENV_PATH), "GEMINI_PROMPTED", "1", quote_mode="never")
-        reload_settings()
-        print("[J.A.R.V.I.S.] Ключ Gemini сохранён в .env!\n")
-        return
+def vosk_model_url(lang: str) -> str:
+    return VOSK_MODELS[normalize_lang(lang)][1]

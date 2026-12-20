@@ -1,0 +1,18 @@
+{
+ "109": {
+  "id": 109,
+  "name": "npc_dota_hero_terrorblade",
+  "localized_name": "Terrorblade",
+  "roles": [
+   "Carry"
+  ]
+ },
+ "999": {
+  "id": 999,
+  "name": "npc_dota_hero_newguy",
+  "localized_name": "Newguy Hero",
+  "roles": [
+   "Support"
+  ]
+ }
+}

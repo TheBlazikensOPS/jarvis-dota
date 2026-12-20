@@ -5,59 +5,128 @@ import logging
 import re
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 
-import httpx
-
+from jarvis import matchmaking as mm
 from jarvis.audio_io import TeammateAudioBuffer
-from jarvis.config import GEMINI_MODELS_URL, settings
+from jarvis.config import QUEUE_PREFS_PATH, settings
 from jarvis.diagnostics import DiagnosticsManager
-from jarvis.dota_kb import DOTA_CORE_RULES_PROMPT, WHISPER_DOTA_PROMPT, build_relevant_knowledge
+from jarvis.dota_kb import DOTA_CORE_RULES_PROMPT, WHISPER_DOTA_PROMPT, build_relevant_knowledge, offline_answer
+from jarvis.drafts import TelemetryDraftSource, VoiceDraftSource, build_draft_advice, is_draft_request, merge_states
+from jarvis.i18n import tr
+from jarvis.llm_client import LLMClient, LLMUnavailable
+from jarvis.queue_prefs import QueuePrefs
 from jarvis.state import JarvisState
 from jarvis.tts import JarvisSpeaker
 
 log = logging.getLogger("jarvis.brain")
 
-GROQ_STT_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
-GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
-GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
-GEMINI_CHAT_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
-
-DEFAULT_GROQ_MODELS = (
-    "openai/gpt-oss-120b",
-    "openai/gpt-oss-20b",
-)
-
-EXCLUDED_MODEL_PARTS = ("whisper", "orpheus", "guard", "safeguard", "embed", "tts", "compound")
-
-LLM_TIMEOUT = httpx.Timeout(connect=3.0, read=4.8, write=4.5, pool=3.0)
-MAX_COOLDOWN_SEC = 6 * 3600.0
-DEFAULT_RATE_COOLDOWN_SEC = 20.0
-
-RETRY_DELAY_RE = re.compile(r'(?:retry in|try again in|retryDelay"\s*:\s*")\s*([\d.]+)\s*s', re.IGNORECASE)
-LOCATION_BLOCK_RE = re.compile(r"location.{0,40}not supported|not available in your (?:country|region)", re.IGNORECASE)
-
-WHISPER_HALLUCINATIONS = (
-    "субтитры сделал",
-    "продолжение следует",
-    "спасибо за просмотр",
-    "подписывайтесь на канал",
-    "редактор субтитров",
-    "dimatorzok",
-)
-
 VOICE_SPY_PATTERN = re.compile(
-    r"(войс|голосо|ответи|ответ\b|типу|тиммейт|союзник|челу|мужик|сказал|нес[её]т|ор[её]т|горит|токсик|разнес|фактам|заткн)",
+    r"(войс|голосо|ответи|ответ\b|типу|тиммейт|союзник|челу|мужик|сказал|нес[её]т|ор[её]т|горит|токсик|разнес|фактам|заткн"
+    r"|voice chat|teammate|reply to|tell him)",
     re.IGNORECASE,
 )
 
 WAKE_STRIP_RE = re.compile(
-    r"^\s*(?:эй\s+|окей\s+|привет\s+)?(?:джарвис|джарвиз|ярвис|жарвис)[,.:!\s-]*|[,.:!\s-]*(?:джарвис|джарвиз|ярвис|жарвис)[,.:!\s]*$",
+    r"^\s*(?:эй\s+|окей\s+|привет\s+|hey\s+|ok\s+)?(?:джарвис|джарвиз|ярвис|жарвис|jarvis)[,.:!\s-]*"
+    r"|[,.:!\s-]*(?:джарвис|джарвиз|ярвис|жарвис|jarvis)[,.:!\s]*$",
     re.IGNORECASE,
 )
 
-STOP_WORDS = {"стоп", "замолчи", "тихо", "отбой", "хватит"}
+STOP_WORDS = {"стоп", "замолчи", "тихо", "отбой", "хватит", "stop", "quiet", "enough", "shut up"}
+
+ALLOWED_ACTIONS = {"say_chat", "stack_camp", "cancel", "quickbuy", "bug_report", "find_match", "cancel_match", "accept_match"}
+MATCH_ACTIONS = set(mm.MATCH_ACTIONS)
+TITLE_KEYS = {"stack_camp": "title_stack"}
+
+FALSE_CLAIM_RE = re.compile(
+    r"(?<!бы )(?<!не )(?<!not )(?<!n't )(?:запускаю(?= поиск)|принимаю(?= игру)|отменяю(?= поиск)|(?:starting|accepting|cancelling)(?= (?:the |a )?(?:search|match|queue))|нажал|запустил|запустила|начал|начала|включил|включила|принял|приняла|отменил|отменила"
+    r"|pressed|started|launched|accepted|cancell?ed|queued|have begun)[^.!?]{0,40}(?:поиск|катк|игр|матч|search|match|game|queue)",
+    re.IGNORECASE,
+)
+
+ACTION_CLAIMS = {
+    "say_chat": re.compile(r"\b(?:написал[аи]?|отправил[аи]?|пишу|отправляю|sent|posted|wrote|sending)\b[^.!?]{0,32}\b(?:чат\w*|сообщени\w*|команде|chat|message|team)\b", re.I),
+    "quickbuy": re.compile(r"\b(?:купил[аи]?|покупаю|bought|purchased|buying)\b|\b(?:добавил[аи]?|added)\b[^.!?]{0,30}(?:quickbuy|быстр\w+ покупк)", re.I),
+    "stack_camp": re.compile(r"\b(?:застакал[аи]?|стакнул[аи]?|stacked (?:the |a )?camp)\b", re.I),
+    "bug_report": re.compile(r"\b(?:сохранил[аи]?|создал[аи]?|saved|created)\b[^.!?]{0,20}(?:отч[её]т|report)", re.I),
+}
+
+
+def clean_action(cmd: dict[str, Any], action: str) -> dict[str, str] | None:
+    result = {"action": action}
+    if action == "say_chat":
+        text = cmd.get("text")
+        if not isinstance(text, str):
+            return None
+        text = " ".join(re.sub(r'[\x00-\x1f";\\]', " ", text).split())[:200]
+        if not text or cmd.get("channel", "team") not in ("team", "all"):
+            return None
+        result.update(text=text, channel=cmd.get("channel", "team"))
+    elif action == "quickbuy":
+        item = cmd.get("item")
+        if not isinstance(item, str) or not re.fullmatch(r"[a-zA-Z0-9_]{1,80}", item):
+            return None
+        result["item"] = item
+    elif action == "bug_report" and isinstance(cmd.get("comment"), str):
+        result["comment"] = cmd["comment"][:500]
+    return result
+
+
+BLOCK_REASON_KEYS = {
+    "in_game": "mm_block_in_game",
+    "can_accept": "mm_block_can_accept",
+    "can_reconnect": "mm_block_reconnect",
+    "connecting": "mm_block_reconnect",
+    "voice_disabled": "mm_voice_disabled",
+    "nothing_to_accept": "mm_block_nothing_to_accept",
+}
+
+
+def finalize_reply(reply: str, executed: list[str], blocked: str | None, lang: str = "ru") -> str:
+    if blocked:
+        return blocked
+    for action, pattern in ACTION_CLAIMS.items():
+        for match in pattern.finditer(reply):
+            if re.search(r"\b(?:не|бы|not|never|didn't|haven't|hasn't|ты|он|вы|you|he|she|they)\s+$", reply[:match.start()], re.I):
+                continue
+            if action not in executed:
+                return tr("no_action", lang)
+            return tr("dispatch_" + action, lang)
+    if reply and FALSE_CLAIM_RE.search(reply):
+        for label in executed:
+            if label == "find_match":
+                return tr("mm_start", lang)
+            if label == "cancel_match":
+                return tr("mm_cancel", lang)
+            if label == "accept_match":
+                return tr("mm_accept", lang)
+        return tr("no_action", lang)
+    return reply
+
+
+def result_message(res: dict[str, Any], lang: str) -> str | None:
+    action, result, reason = res.get("action", ""), res.get("result", ""), res.get("reason", "")
+    if action == "accept_auto":
+        return None
+    if result == "blocked":
+        key = BLOCK_REASON_KEYS.get(reason)
+        return tr(key, lang) if key else tr("mm_res_blocked", lang)
+    if result == "ok":
+        if action == "find_match" and reason == "params_not_applied":
+            return tr("mm_res_find_params_not_applied", lang)
+        return None
+    if result == "failed":
+        if action == "find_match":
+            if reason in ("gc_rejected", "gc_unconfirmed"):
+                return tr("mm_" + reason, lang)
+            return tr("mm_res_find_no_panel" if reason == "no_panel" else "mm_res_find_failed", lang)
+        if action == "cancel_match":
+            return tr("mm_res_cancel_failed", lang)
+        if action == "accept_match":
+            return tr("mm_res_accept_failed", lang)
+    return None
+
 
 SYSTEM_PROMPT = (
     """Ты J.A.R.V.I.S. (Джарвис) - элитный голосовой ИИ-дворецкий и эксперт Dota 2 (уровень 9000 MMR, знаток актуальной меты и контрпиков).
@@ -90,10 +159,39 @@ SYSTEM_PROMPT = (
   {"action": "cancel"}
 - Добавить предмет в быструю покупку (внутреннее имя или шорткат, например bkb, blink, force_staff, manta, orchid, nullifier, silver_edge):
   {"action": "quickbuy", "item": "bkb"}
+- Запустить поиск игры (нажать «ИГРАТЬ» с тем режимом, который уже выбран у игрока в Доте; работает только в главном меню):
+  {"action": "find_match"}
+- Отменить поиск игры (только когда поиск идёт):
+  {"action": "cancel_match"}
+- Принять найденную игру (только когда игра найдена и есть кнопка принятия):
+  {"action": "accept_match"}
 - Сохранить диагностический баг-репорт / логи ошибки (если игрок просит сохранить баг-репорт или записать ошибку):
   {"action": "bug_report", "comment": "краткое описание проблемы со слов игрока"}
+
+ЖЁСТКОЕ ПРАВИЛО ЧЕСТНОСТИ О ДЕЙСТВИЯХ (важнее всех остальных правил):
+- Ты НИКОГДА не имеешь права говорить или намекать «я нажал», «запустил», «начал поиск», «принял игру», «отменил», «сделал», «готово», если в массиве `commands` этого же ответа нет соответствующей команды из списка выше.
+- Если подходящей команды в списке нет или игрок просит то, что ты не умеешь, честно скажи, что этого действия у тебя нет, и ничего не изображай.
+- Для поиска, отмены и принятия игры смотри `menu` в контексте: `is_searching` (поиск идёт), `can_accept_match` (можно принять), `can_reconnect` (есть незавершённая игра), `in_game` (игрок в матче), `last_action` (итог прошлой команды меню).
+- Если `in_game` равно true, поиск запустить нельзя: скажи об этом и не добавляй `find_match`.
+- Если `is_searching` равно true, не добавляй `find_match`: скажи, что поиск уже идёт.
+- Если `is_searching` равно false, не добавляй `cancel_match`: скажи, что поиск сейчас не идёт.
+- Если `can_accept_match` равно false, не добавляй `accept_match`: скажи, что принимать пока нечего.
+- Если `can_reconnect` равно true, поиск недоступен: игроку нужно вернуться в незавершённую игру.
+- Когда добавляешь `find_match`, `cancel_match` или `accept_match`, говори только в будущем времени и осторожно: «Запускаю поиск, сэр», «Принимаю игру, сэр». Результат ты узнаешь только из `menu.last_action` при следующем запросе, поэтому не сообщай заранее, что всё получилось.
+- Если `menu` пуст, состояние меню неизвестно: не утверждай ничего о поиске.
 """
 )
+
+
+
+EN_DIRECTIVE = (
+    "\n\nLANGUAGE OVERRIDE: the player speaks English. Reply ONLY in English, address the player as 'sir', "
+    "keep the same strict JSON format and the same honesty rules about actions."
+)
+
+
+def system_prompt(lang: str) -> str:
+    return SYSTEM_PROMPT + (EN_DIRECTIVE if lang == "en" else "")
 
 
 class JarvisBrain:
@@ -103,420 +201,316 @@ class JarvisBrain:
         speaker: JarvisSpeaker,
         loopback_buffer: TeammateAudioBuffer,
         diagnostics: DiagnosticsManager | None = None,
+        llm: LLMClient | None = None,
+        meta: Any | None = None,
+        prefs: QueuePrefs | None = None,
+        open_listen_window: Callable[[float], None] | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        key_prompt: Callable[[str], None] | None = None,
+        local_stt: Callable[[bytes, str], str] | None = None,
     ) -> None:
         self._state = state
         self._speaker = speaker
         self._loopback = loopback_buffer
         self._diagnostics = diagnostics
-        self._http = httpx.Client(timeout=18.0)
-        self._cached_groq_models: list[str] | None = None
-        self._last_model_used: str = ""
-        self._model_cooldowns: dict[str, float] = {}
-        self._provider_cooldowns: dict[str, float] = {}
+        self._llm = llm or LLMClient()
+        self._meta = meta
+        self._prefs = prefs or QueuePrefs(QUEUE_PREFS_PATH)
+        self._open_listen_window = open_listen_window
+        self._clock = clock
+        self._key_prompt = key_prompt
+        self._local_stt = local_stt
+        self._notice_lock = threading.Lock()
+        self._next_notice = 0.0
+        self._find_until = 0.0
+        self._gate = mm.ConfirmGate(clock)
+        self._pending_prefs: tuple[str, list[str], list[int]] | None = None
+        self._timer: threading.Timer | None = None
+        state.on_match_result = self.on_match_result
+        state.on_disconnect = self._disconnect
+
+    def _disconnect(self) -> None:
+        if self._timer:
+            self._timer.cancel()
+        self._gate.clear()
+        self._pending_prefs = None
+        self._find_until = 0.0
+        self._speaker.stop()
 
     def warmup_async(self) -> None:
-        threading.Thread(target=self._warmup, name="jarvis-llm-warmup", daemon=True).start()
+        self._llm.warmup_async()
 
-    def _warmup(self) -> None:
-        if settings.groq_api_key:
-            try:
-                self._discover_groq_models()
-            except Exception:
-                pass
-        if settings.gemini_api_key:
-            try:
-                resp = self._http.get(
-                    GEMINI_MODELS_URL,
-                    headers={"Authorization": f"Bearer {settings.gemini_api_key}"},
-                    timeout=4.0,
-                )
-                if resp.status_code in (401, 403) or LOCATION_BLOCK_RE.search(resp.text or ""):
-                    self._cool_provider("gemini", 3600.0)
-                    log.info(
-                        "Gemini unavailable in current region/key (HTTP %d); routing directly to Groq",
-                        resp.status_code,
-                    )
-                elif resp.status_code == 200:
-                    data = resp.json().get("data", [])
-                    avail = {
-                        str(item.get("id") or "").removeprefix("models/")
-                        for item in data
-                        if isinstance(item, dict) and item.get("id")
-                    }
-                    if avail:
-                        for m in settings.gemini_models:
-                            if m not in avail:
-                                self._cool_model(m, MAX_COOLDOWN_SEC)
-                        log.info("Gemini models probed at warmup (%d available)", len(avail))
-            except Exception as exc:
-                self._cool_provider("gemini", 300.0)
-                log.info("Gemini endpoint unreachable at warmup (%s); using Groq for 5m", exc)
+    def on_match_result(self, res: dict[str, Any]) -> None:
+        lang = self._state.get_lang()
+        if res.get("action") == "find_match" and res.get("result") == "ok" and self._pending_prefs:
+            mode_key, regions, roles = self._pending_prefs
+            self._pending_prefs = None
+            if res.get("reason") == "gc_started":
+                try:
+                    self._prefs.save(mode_key, regions, roles)
+                except Exception as exc:
+                    log.warning("Could not save queue prefs: %s", exc)
+        elif res.get("action") == "find_match":
+            self._pending_prefs = None
+        msg = result_message(res, lang)
+        if msg:
+            self._speaker.speak_async(msg)
+
+    def _say_error(self, exc: LLMUnavailable, lang: str) -> str:
+        if exc.kind in ("quota", "down") and not settings.has_own_key:
+            with self._notice_lock:
+                now = self._clock()
+                if now < self._next_notice:
+                    return ""
+                self._next_notice = now + 600.0
+            if self._key_prompt:
+                self._key_prompt(lang)
+            return tr("llm_quota" if exc.kind == "quota" else "proxy_key", lang)
+        key = {"quota": "llm_quota", "rate": "llm_rate", "too_old": "llm_too_old", "kill": "llm_kill"}.get(exc.kind, "llm_down")
+        return tr(key, lang)
+
+    def _expire_confirm(self) -> None:
+        if not self._state.lua_session():
+            return
+        msg = self._gate.expire_if_due()
+        if msg:
+            self._state.set_hud(status="idle", subtitle=msg, audio_level=0.0)
+            if msg:
+                self._speaker.speak_async(msg)
+
+    def _arm_confirm(self, plan: mm.MatchPlan, lang: str) -> None:
+        self._gate.arm(plan, lang)
+        if self._timer:
+            self._timer.cancel()
+        self._timer = threading.Timer(mm.CONFIRM_TTL_SEC + 0.3, self._expire_confirm)
+        self._timer.daemon = True
+        self._timer.start()
+        if self._open_listen_window:
+            self._open_listen_window(mm.CONFIRM_LISTEN_SEC)
+
+    def _enqueue_match(self, plan: mm.MatchPlan) -> None:
+        assert plan.command
+        self._find_until = self._clock() + 4.0 if plan.command["action"] == "find_match" else 0.0
+        self._pending_prefs = (plan.mode_key, plan.region_keys, plan.roles) if plan.mode_key else None
+        self._state.enqueue_command(plan.command)
+
+    def _apply_plan(self, plan: mm.MatchPlan, lang: str) -> str:
+        title = tr(plan.title_key, lang) if plan.title_key else "J.A.R.V.I.S."
+        if plan.kind == "send" and plan.command:
+            self._enqueue_match(plan)
+        elif plan.kind == "confirm":
+            self._arm_confirm(plan, lang)
+        self._speaker.speak_async(plan.reply, title=title)
+        self._state.add_history("assistant", plan.reply)
+        return plan.reply
 
     def handle_utterance(self, wav_bytes: bytes, source: str) -> None:
-        if not settings.groq_api_key:
-            msg = "Сэр, не указан ключ Groq API в файле env."
-            self._state.set_hud(status="idle", title="J.A.R.V.I.S.", subtitle=msg, audio_level=0.0)
-            self._speaker.speak_async(msg)
+        session = self._state.lua_session()
+        if not session:
             return
-
+        lang = self._state.get_lang()
         t0 = time.perf_counter()
-        self._state.set_hud(
-            status="thinking",
-            title="J.A.R.V.I.S.",
-            subtitle="Распознаю речь...",
-            audio_level=0.05,
-        )
-
-        user_text = self._transcribe_groq(wav_bytes)
+        self._state.set_hud(status="thinking", title="J.A.R.V.I.S.", subtitle=tr("hud_recognizing", lang), audio_level=0.05)
+        failure = None
+        user_text = ""
+        local_only = bool(settings.gemini_api_key and not settings.groq_api_key)
+        if not local_only:
+            try:
+                user_text = self._llm.transcribe(wav_bytes, lang, WHISPER_DOTA_PROMPT if lang == "ru" else "")
+            except LLMUnavailable as exc:
+                failure = exc
+            except Exception as exc:
+                log.warning("STT failed: %s", type(exc).__name__)
+                failure = LLMUnavailable("down")
+        if self._state.lua_session() != session:
+            return
+        if local_only or failure:
+            if self._local_stt and (not failure or failure.kind in ("quota", "rate", "down")):
+                user_text = self._local_stt(wav_bytes, lang)
+            if self._state.lua_session() != session:
+                return
+            if not user_text:
+                msg = self._say_error(failure, lang) if failure else tr("stt_down", lang)
+                self._state.set_hud(status="idle", subtitle=msg, audio_level=0.0)
+                if msg:
+                    self._speaker.speak_async(msg)
+                return
         t_stt = time.perf_counter() - t0
         if not user_text:
             if source == "wake":
-                self._speaker.speak_async("Да, сэр?")
+                self._speaker.speak_async(tr("say_yes_sir", lang))
             else:
-                self._state.set_hud(status="idle", subtitle="Не расслышал, сэр.", audio_level=0.0)
+                self._state.set_hud(status="idle", subtitle=tr("hud_not_heard", lang), audio_level=0.0)
             return
+        teammate = None if failure or local_only else self._teammate_text(user_text)
+        if self._state.lua_session() == session:
+            self.process_text(user_text, source, teammate, t_stt)
 
+    def _teammate_text(self, user_text: str) -> str | None:
+        _, _, spy_on = self._state.get_flags()
+        if not (spy_on and VOICE_SPY_PATTERN.search(user_text)):
+            return None
+        loop_wav = self._loopback.extract_recent_speech_wav()
+        if not loop_wav:
+            return None
+        try:
+            return self._llm.transcribe(loop_wav, self._state.get_lang(), "") or None
+        except Exception:
+            return None
+
+    def process_text(self, user_text: str, source: str = "ptt", teammate: str | None = None, t_stt: float = 0.0) -> str:
+        session = self._state.lua_session()
+        if not session:
+            return ""
+        lang = self._state.get_lang()
         cleaned = WAKE_STRIP_RE.sub("", user_text).strip(" .,!?")
         cleaned = WAKE_STRIP_RE.sub("", cleaned).strip(" .,!?")
         if not cleaned:
-            self._speaker.speak_async("Слушаю вас, сэр.")
-            return
+            msg = tr("say_listening", lang)
+            self._speaker.speak_async(msg)
+            return msg
+        norm = mm.normalize_text(cleaned)
 
-        if cleaned.lower() in STOP_WORDS:
+        if norm in STOP_WORDS:
+            self._gate.clear()
             self._speaker.stop()
             self._state.enqueue_command({"action": "cancel"})
-            self._state.set_hud(status="idle", title="J.A.R.V.I.S.", subtitle="Отменено, сэр.", audio_level=0.0)
-            return
+            msg = tr("hud_cancelled", lang)
+            self._state.set_hud(status="idle", title="J.A.R.V.I.S.", subtitle=msg, audio_level=0.0)
+            return msg
 
-        teammate_voice_text: str | None = None
-        _, _, spy_on = self._state.get_flags()
-        if spy_on and VOICE_SPY_PATTERN.search(cleaned):
-            self._state.set_hud(
-                status="analyzing",
-                title="Анализ войса",
-                subtitle="Слушаю буфер войс-чата (16с)...",
-                audio_level=0.08,
+        menu = self._state.get_menu_snapshot()
+        if self._clock() < self._find_until:
+            menu = {**menu, "busy": True}
+        if self._gate.pending:
+            verdict, plan = self._gate.resolve(cleaned)
+            if self._timer and verdict != "none":
+                self._timer.cancel()
+            if verdict == "yes" and plan is not None:
+                check = mm.plan_find_match("", menu, lang, experimental=False, prefs=self._prefs)
+                if check.kind != "send":
+                    return self._apply_plan(check, lang)
+                plan.kind = "send"
+                plan.reply = tr("mm_start", lang)
+                return self._apply_plan(plan, lang)
+            if verdict == "no":
+                msg = tr("mm_confirm_no", lang)
+                self._speaker.speak_async(msg)
+                return msg
+            if verdict == "expired":
+                msg = tr("mm_confirm_expired", lang)
+                self._speaker.speak_async(msg)
+                return msg
+
+        intent = mm.detect_intent(cleaned)
+        if not intent and re.search(r"\b(?:дота|доту|доты|dota)\b", norm) and re.search(
+            r"\b(?:запущена|запущен|открыта|running|open)\b", norm
+        ):
+            msg = tr("lua_connected", lang)
+            self._speaker.speak_async(msg)
+            return msg
+
+        if intent == "find_match":
+            return self._apply_plan(
+                mm.plan_find_match(cleaned, menu, lang, experimental=settings.experimental_queue, prefs=self._prefs), lang
             )
-            loop_wav = self._loopback.extract_recent_speech_wav()
-            if loop_wav:
-                teammate_voice_text = self._transcribe_groq(loop_wav)
-                if teammate_voice_text:
-                    log.info("Teammate voice (16s): %s", teammate_voice_text)
-                    self._state.set_hud(
-                        status="analyzing",
-                        title="Войс тиммейта",
-                        subtitle=f"«{teammate_voice_text}»",
-                    )
+        if intent in ("cancel_match", "accept_match"):
+            return self._apply_plan(mm.plan_simple(intent, menu, lang), lang)
+        return self._ask_and_answer(cleaned, source, teammate, menu, lang, t_stt, session)
 
-        self._state.set_hud(
-            status="thinking",
-            title="J.A.R.V.I.S.",
-            subtitle=f"Вы: «{cleaned}»",
-        )
-
-        t_llm_start = time.perf_counter()
+    def _ask_and_answer(self, text: str, source: str, teammate: str | None, menu: dict[str, Any], lang: str, t_stt: float, session: int) -> str:
         in_game, game_state = self._state.get_game_snapshot()
-        result = self._ask_llm(cleaned, teammate_voice_text, in_game, game_state)
-        t_llm = time.perf_counter() - t_llm_start
-
-        reply = str(result.get("reply") or "").strip()
-        commands = result.get("commands") or []
-
-        executed_labels: list[str] = []
-        if isinstance(commands, list):
-            for cmd in commands:
-                if not isinstance(cmd, dict):
+        self._state.set_hud(status="thinking", title="J.A.R.V.I.S.", subtitle=tr("hud_you", lang, text=text))
+        context: dict[str, Any] = {"in_game": in_game, "menu": menu or {}, "game": game_state, "teammate_voice_last_16s": teammate or ""}
+        kb_ref = build_relevant_knowledge(text, game_state)
+        if kb_ref:
+            context["dota_patch_reference"] = kb_ref
+        hud_lines: list[str] | None = None
+        if self._meta is not None:
+            try:
+                if is_draft_request(text):
+                    reg = self._meta.registry
+                    ds = merge_states(VoiceDraftSource(text, reg).get(), TelemetryDraftSource(reg, game_state).get())
+                    advice = build_draft_advice(ds, self._meta, lang)
+                    if advice.no_data and advice.no_enemies:
+                        msg = tr("draft_nodata", lang)
+                        self._speaker.speak_async(msg)
+                        return msg
+                    context["draft_advice"] = advice.to_context()
+                    hud_lines = advice.card_lines(lang)[:10]
+                else:
+                    mctx = self._meta.build_context(text, game_state, lang)
+                    if mctx.text:
+                        context["meta"] = mctx.text
+            except Exception as exc:
+                log.warning("Meta context failed: %s", exc)
+        if hud_lines:
+            self._state.set_hud(status="thinking", subtitle="\n".join(hud_lines))
+        messages = [{"role": "system", "content": system_prompt(lang)}]
+        messages.extend(self._state.get_history())
+        messages.append({"role": "user", "content": f"Запрос игрока: {text}\nКонтекст матча JSON: {json.dumps(context, ensure_ascii=False, separators=(',', ':'))}"})
+        if self._state.lua_session() != session:
+            return ""
+        t_llm0 = time.perf_counter()
+        try:
+            res = self._llm.chat(messages)
+            parsed = res.parsed
+        except LLMUnavailable as exc:
+            if self._state.lua_session() != session:
+                return ""
+            msg = self._say_error(exc, lang)
+            if exc.kind in ("down", "rate", "quota"):
+                local = offline_answer(text, lang)
+                if local:
+                    msg = " ".join(filter(None, (msg, local)))
+            self._state.set_hud(status="idle", subtitle=msg, audio_level=0.0)
+            if msg:
+                self._speaker.speak_async(msg)
+            return msg
+        if self._state.lua_session() != session:
+            return ""
+        menu = self._state.get_menu_snapshot()
+        t_llm = time.perf_counter() - t_llm0
+        reply = str(parsed.get("reply") or "").strip()
+        executed: list[str] = []
+        blocked: str | None = None
+        match_seen = False
+        commands = parsed.get("commands")
+        for cmd in commands if isinstance(commands, list) else []:
+            if not isinstance(cmd, dict):
+                continue
+            action = str(cmd.get("action") or "").strip()
+            if action not in ALLOWED_ACTIONS:
+                continue
+            if action in MATCH_ACTIONS:
+                if match_seen:
                     continue
-                action = str(cmd.get("action") or "").strip()
-                if action in {"say_chat", "stack_camp", "cancel", "quickbuy", "bug_report"}:
-                    self._state.enqueue_command(cmd)
-                    executed_labels.append(action)
-
-        self._state.add_history("user", cleaned)
+                match_seen = True
+                plan = (mm.plan_find_match(text, menu, lang, experimental=settings.experimental_queue, prefs=self._prefs)
+                        if action == "find_match" else mm.plan_simple(action, menu, lang))
+                if plan.kind == "confirm":
+                    self._arm_confirm(plan, lang)
+                if plan.kind != "send" or not plan.command:
+                    blocked = blocked or plan.reply
+                    continue
+                self._enqueue_match(plan)
+            else:
+                safe = clean_action(cmd, action)
+                if not safe or not self._state.enqueue_command(safe):
+                    continue
+            executed.append(action)
+        reply = finalize_reply(reply, executed, blocked, lang)
+        self._state.add_history("user", text)
         if reply:
             self._state.add_history("assistant", reply)
-
         if self._diagnostics is not None:
-            self._diagnostics.record_timing(t_stt, t_llm, self._last_model_used)
-
-        log.info(
-            "Timing: STT=%.2fs, LLM=%.2fs (%s) | User (%s): %s -> %s (cmds=%s)",
-            t_stt,
-            t_llm,
-            self._last_model_used or "-",
-            source,
-            cleaned,
-            reply,
-            executed_labels,
-        )
-
+            self._diagnostics.record_timing(t_stt, t_llm, self._llm.last_model)
+        log.info("Timing: STT=%.2fs, LLM=%.2fs (cmds=%s)", t_stt, t_llm, executed)
         if reply:
-            title = "Команда: Стак" if "stack_camp" in executed_labels else "J.A.R.V.I.S."
+            title = next((tr(TITLE_KEYS[a], lang) for a in executed if a in TITLE_KEYS), "J.A.R.V.I.S.")
+            if "find_match" in executed:
+                title = tr("title_find", lang)
             self._speaker.speak_async(reply, title=title)
         else:
             self._state.set_hud(status="idle", audio_level=0.0)
-
-    def _transcribe_groq(self, wav_bytes: bytes) -> str:
-        try:
-            resp = self._http.post(
-                GROQ_STT_URL,
-                headers={"Authorization": f"Bearer {settings.groq_api_key}"},
-                data={
-                    "model": "whisper-large-v3-turbo",
-                    "language": "ru",
-                    "prompt": WHISPER_DOTA_PROMPT,
-                    "response_format": "json",
-                    "temperature": "0",
-                },
-                files={"file": ("audio.wav", wav_bytes, "audio/wav")},
-            )
-            if resp.status_code != 200:
-                log.warning("Groq STT HTTP %d: %s", resp.status_code, resp.text[:200])
-                return ""
-            text = str(resp.json().get("text") or "").strip()
-            low = text.lower()
-            if len(low) < 2 or any(h in low for h in WHISPER_HALLUCINATIONS):
-                return ""
-            return text
-        except Exception as exc:
-            log.warning("Groq STT request failed: %s", exc)
-            return ""
-
-    def _discover_groq_models(self) -> list[str]:
-        if self._cached_groq_models is not None:
-            return self._cached_groq_models
-        try:
-            resp = self._http.get(
-                GROQ_MODELS_URL,
-                headers={"Authorization": f"Bearer {settings.groq_api_key}"},
-            )
-            if resp.status_code != 200:
-                return []
-            discovered: list[str] = []
-            for item in resp.json().get("data", []):
-                mid = str(item.get("id") or "")
-                low = mid.lower()
-                if not mid or any(part in low for part in EXCLUDED_MODEL_PARTS):
-                    continue
-                if mid not in DEFAULT_GROQ_MODELS:
-                    discovered.append(mid)
-            self._cached_groq_models = discovered
-            log.info("Discovered Groq fallback models: %s", discovered)
-            return discovered
-        except Exception as exc:
-            log.warning("Groq model discovery failed: %s", exc)
-            return []
-
-    @staticmethod
-    def _retry_after_seconds(resp: httpx.Response) -> float:
-        raw = resp.headers.get("retry-after", "")
-        if raw:
-            try:
-                return float(raw)
-            except ValueError:
-                pass
-        match = RETRY_DELAY_RE.search(resp.text or "")
-        if match:
-            try:
-                return float(match.group(1))
-            except ValueError:
-                pass
-        return 0.0
-
-    def _is_cooling(self, provider: str, model: str) -> bool:
-        now = time.monotonic()
-        if now < self._provider_cooldowns.get(provider, 0.0):
-            return True
-        return now < self._model_cooldowns.get(model, 0.0)
-
-    def _cool_model(self, model: str, seconds: float) -> None:
-        self._model_cooldowns[model] = time.monotonic() + max(1.0, min(seconds, MAX_COOLDOWN_SEC))
-
-    def _cool_provider(self, provider: str, seconds: float) -> None:
-        self._provider_cooldowns[provider] = time.monotonic() + max(1.0, min(seconds, MAX_COOLDOWN_SEC))
-
-    def _register_failure(self, provider: str, model: str, status: int, wait: float) -> None:
-        if status == 429:
-            seconds = wait if wait > 0 else DEFAULT_RATE_COOLDOWN_SEC
-            self._cool_model(model, seconds)
-            log.info("LLM %s rate limited, skipping it for %.0fs", model, min(seconds, MAX_COOLDOWN_SEC))
-        elif status == 404:
-            self._cool_model(model, MAX_COOLDOWN_SEC)
-            log.info("LLM %s not found, skipping it for this session", model)
-        elif status in (401, 403):
-            self._cool_provider(provider, 3600.0)
-            log.warning("LLM provider %s refused the request (HTTP %d: bad key or region), skipping it for 1h", provider, status)
-        else:
-            self._cool_model(model, 15.0)
-
-    @staticmethod
-    def _payload_variants(url: str, model: str, messages: list[dict[str, str]]) -> list[dict[str, Any]]:
-        is_gemini = "generativelanguage" in url
-        is_groq = "groq.com" in url
-        base: dict[str, Any] = {"model": model, "messages": messages}
-        if is_gemini:
-            base["max_tokens"] = 1200
-        else:
-            base["temperature"] = 0.45
-            base["max_tokens"] = 650
-        full = dict(base)
-        if is_groq or is_gemini:
-            full["response_format"] = {"type": "json_object"}
-        if is_gemini or (is_groq and ("gpt-oss" in model or "qwen3" in model)):
-            full["reasoning_effort"] = "low"
-        variants = [full]
-        if "reasoning_effort" in full:
-            no_reasoning = dict(full)
-            no_reasoning.pop("reasoning_effort")
-            variants.append(no_reasoning)
-        if "response_format" in full:
-            variants.append(dict(base))
-        return variants
-
-    def _call_chat_provider(
-        self,
-        url: str,
-        key: str,
-        model: str,
-        messages: list[dict[str, str]],
-    ) -> tuple[dict[str, Any] | None, int, float]:
-        last_status = 0
-        for payload in self._payload_variants(url, model, messages):
-            resp = self._http.post(
-                url,
-                headers={"Authorization": f"Bearer {key}"},
-                json=payload,
-                timeout=LLM_TIMEOUT,
-            )
-            if resp.status_code == 400:
-                if LOCATION_BLOCK_RE.search(resp.text or ""):
-                    return None, 403, 0.0
-                log.info("LLM %s HTTP 400, retrying with a simpler payload: %s", model, (resp.text or "")[:160])
-                last_status = 400
-                continue
-            if resp.status_code != 200:
-                log.warning("LLM %s HTTP %d: %s", model, resp.status_code, (resp.text or "")[:200])
-                return None, resp.status_code, self._retry_after_seconds(resp)
-
-            raw_content = resp.json()["choices"][0]["message"].get("content") or ""
-            parsed = self._parse_json_reply(raw_content)
-            if parsed is not None:
-                self._last_model_used = model
-            return parsed, 200, 0.0
-        return None, last_status or 400, 0.0
-
-    def _build_chain(self) -> list[tuple[str, str, str, str]]:
-        gemini: list[tuple[str, str, str, str]] = []
-        if settings.gemini_api_key:
-            gemini = [("gemini", GEMINI_CHAT_URL, settings.gemini_api_key, m) for m in settings.gemini_models]
-        groq: list[tuple[str, str, str, str]] = []
-        if settings.groq_api_key:
-            groq = [("groq", GROQ_CHAT_URL, settings.groq_api_key, m) for m in DEFAULT_GROQ_MODELS]
-        chain = groq + gemini if settings.llm_provider == "groq" else gemini + groq
-        if settings.openrouter_api_key:
-            chain.append(("openrouter", OPENROUTER_CHAT_URL, settings.openrouter_api_key, "meta-llama/llama-3.3-70b-instruct:free"))
-        return chain
-
-    def _ask_llm(
-        self,
-        user_text: str,
-        teammate_voice_text: str | None,
-        in_game: bool,
-        game_state: dict[str, Any],
-    ) -> dict[str, Any]:
-        context_obj: dict[str, Any] = {
-            "in_game": in_game,
-            "game": game_state,
-            "teammate_voice_last_16s": teammate_voice_text or "",
-        }
-        kb_ref = build_relevant_knowledge(user_text, game_state)
-        if kb_ref:
-            context_obj["dota_patch_reference"] = kb_ref
-        messages: list[dict[str, str]] = [{"role": "system", "content": SYSTEM_PROMPT}]
-        messages.extend(self._state.get_history())
-        messages.append(
-            {
-                "role": "user",
-                "content": (
-                    f"Запрос игрока: {user_text}\n"
-                    f"Контекст матча JSON: {json.dumps(context_obj, ensure_ascii=False, separators=(',', ':'))}"
-                ),
-            }
-        )
-        prompt_chars = sum(len(m["content"]) for m in messages)
-
-        chain = self._build_chain()
-        candidates = chain
-        skip_cooling = True
-        if chain and all(self._is_cooling(e[0], e[3]) for e in chain):
-            candidates = [min(chain, key=lambda e: self._model_cooldowns.get(e[3], 0.0))]
-            skip_cooling = False
-
-        only_rate_limits = True
-        saw_groq_not_found = False
-        for provider, url, key, model in candidates:
-            if skip_cooling and self._is_cooling(provider, model):
-                continue
-            try:
-                parsed, status, wait = self._call_chat_provider(url, key, model, messages)
-            except Exception as exc:
-                log.warning("LLM %s error: %s", model, exc)
-                self._cool_model(model, 600.0)
-                only_rate_limits = False
-                continue
-            if parsed is not None:
-                log.info("LLM answered via %s (prompt ~%d chars)", model, prompt_chars)
-                return parsed
-            self._register_failure(provider, model, status, wait)
-            if status != 429:
-                only_rate_limits = False
-            if status == 404 and provider == "groq":
-                saw_groq_not_found = True
-
-        if settings.groq_api_key and (saw_groq_not_found or self._cached_groq_models):
-            for model in self._discover_groq_models():
-                try:
-                    parsed, _, _ = self._call_chat_provider(GROQ_CHAT_URL, settings.groq_api_key, model, messages)
-                    if parsed is not None:
-                        log.info("LLM answered via discovered model %s", model)
-                        return parsed
-                except Exception as exc:
-                    log.warning("LLM %s error: %s", model, exc)
-
-        if chain and only_rate_limits:
-            return {"reply": "Сэр, лимиты бесплатных моделей на минуту исчерпаны. Повторите запрос через несколько секунд.", "commands": []}
-        return {"reply": "Прошу прощения, сэр, облачные серверы сейчас перегружены.", "commands": []}
-
-    @staticmethod
-    def _parse_json_reply(raw: str) -> dict[str, Any] | None:
-        text = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
-        if text.startswith("```"):
-            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.DOTALL).strip()
-        try:
-            obj = json.loads(text)
-            if isinstance(obj, dict) and "reply" in obj:
-                obj.setdefault("commands", [])
-                return obj
-        except json.JSONDecodeError:
-            match = re.search(r"\{.*\}", text, flags=re.DOTALL)
-            if match:
-                try:
-                    obj = json.loads(match.group(0))
-                    if isinstance(obj, dict) and "reply" in obj:
-                        obj.setdefault("commands", [])
-                        return obj
-                except json.JSONDecodeError:
-                    pass
-            if text.startswith("{"):
-                partial = re.search(r'"reply"\s*:\s*"((?:[^"\\]|\\.)*)', text)
-                if partial:
-                    try:
-                        reply = json.loads('"' + partial.group(1) + '"')
-                    except json.JSONDecodeError:
-                        reply = partial.group(1)
-                    if reply.strip():
-                        return {"reply": reply.strip()[:220], "commands": []}
-                return None
-        if text:
-            return {"reply": text[:220], "commands": []}
-        return None
+        return reply

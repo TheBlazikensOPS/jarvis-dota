@@ -14,9 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from jarvis import __version__
-from jarvis.config import APP_DIR, IS_FROZEN, settings
-
-LOGS_DIR = APP_DIR / "logs"
+from jarvis.config import IS_FROZEN, LOGS_DIR, settings
 
 SECRET_RE = re.compile(r"\b(gsk_|sk-or-|sk-|AIza)[A-Za-z0-9_-]{6,}")
 
@@ -167,7 +165,8 @@ class DiagnosticsManager:
             f"WASAPI Loopback : {loopback_name}",
             f"Voice Preset    : {voice_id} (speed={voice_speed:+d}%, pitch={voice_pitch:+d}Hz)",
             f"Flags           : ptt={ptt}, wake_word={wake_on}, voice_spy={spy_on}",
-            f"Groq Key        : {'configured' if settings.groq_api_key else 'MISSING'}",
+            f"LLM Mode        : {'own key' if settings.has_own_key else 'shared proxy'}",
+            f"Groq Key        : {'configured' if settings.groq_api_key else 'not set'}",
             f"Gemini Key      : {'configured' if settings.gemini_api_key else 'not set'}",
             f"LLM Provider    : {settings.llm_provider}",
             f"Last Timing     : {json.dumps(timing, ensure_ascii=False) if timing else 'none'}",

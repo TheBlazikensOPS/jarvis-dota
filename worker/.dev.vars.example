@@ -1,0 +1,4 @@
+# Copy to .dev.vars for `npm run dev`. Never commit .dev.vars.
+GROQ_API_KEY=gsk_your_key_here
+GEMINI_API_KEY=your_gemini_key_here
+STRATZ_TOKEN=your_stratz_jwt_here

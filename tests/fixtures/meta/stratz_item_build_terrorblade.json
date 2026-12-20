@@ -1,0 +1,51 @@
+{
+ "ok": true,
+ "data": {
+  "items": [
+   {
+    "item_id": 44,
+    "phase": "start",
+    "matches": 900,
+    "pickrate": 0.8
+   },
+   {
+    "item_id": 11,
+    "phase": "start",
+    "matches": 700,
+    "pickrate": 0.6
+   },
+   {
+    "item_id": 63,
+    "phase": "early",
+    "matches": 800,
+    "pickrate": 0.7
+   },
+   {
+    "item_id": 147,
+    "phase": "mid",
+    "matches": 600,
+    "pickrate": 0.5
+   },
+   {
+    "item_id": 116,
+    "phase": "mid",
+    "matches": 400,
+    "pickrate": 0.35
+   },
+   {
+    "item_id": 139,
+    "phase": "late",
+    "matches": 500,
+    "pickrate": 0.4
+   },
+   {
+    "item_id": 178,
+    "phase": "late",
+    "matches": 300,
+    "pickrate": 0.25
+   }
+  ]
+ },
+ "cached": false,
+ "fetched_at": 1000000
+}

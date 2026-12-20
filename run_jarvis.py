@@ -49,8 +49,13 @@ def main() -> None:
         raise
     except Exception:
         traceback.print_exc()
-        if getattr(sys, "frozen", False) and sys.stdin.isatty():
-            input("\nНажмите Enter, чтобы закрыть окно...")
+        if getattr(sys, "frozen", False):
+            try:
+                from jarvis.config import settings
+                from jarvis.i18n import tr
+                input("\n" + tr("press_enter", settings.language))
+            except (EOFError, RuntimeError, OSError):
+                pass
         raise SystemExit(1)
 
 

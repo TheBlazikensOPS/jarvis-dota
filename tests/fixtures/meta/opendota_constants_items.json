@@ -1,0 +1,34 @@
+{
+ "tango": {
+  "id": 44,
+  "dname": "Tango"
+ },
+ "quelling_blade": {
+  "id": 11,
+  "dname": "Quelling Blade"
+ },
+ "power_treads": {
+  "id": 63,
+  "dname": "Power Treads"
+ },
+ "phase_boots": {
+  "id": 50,
+  "dname": "Phase Boots"
+ },
+ "manta": {
+  "id": 147,
+  "dname": "Manta Style"
+ },
+ "black_king_bar": {
+  "id": 116,
+  "dname": "Black King Bar"
+ },
+ "butterfly": {
+  "id": 139,
+  "dname": "Butterfly"
+ },
+ "satanic": {
+  "id": 178,
+  "dname": "Satanic"
+ }
+}

@@ -1,0 +1,39 @@
+{
+ "ok": true,
+ "data": {
+  "vs": [
+   {
+    "hero_id": 28,
+    "matches": 500,
+    "winrate": 0.49
+   },
+   {
+    "hero_id": 29,
+    "matches": 400,
+    "winrate": 0.51
+   },
+   {
+    "hero_id": 96,
+    "matches": 400,
+    "winrate": 0.5
+   },
+   {
+    "hero_id": 14,
+    "matches": 400,
+    "winrate": 0.5
+   },
+   {
+    "hero_id": 129,
+    "matches": 350,
+    "winrate": 0.47
+   },
+   {
+    "hero_id": 109,
+    "matches": 300,
+    "winrate": 0.52
+   }
+  ]
+ },
+ "cached": false,
+ "fetched_at": 1000000
+}

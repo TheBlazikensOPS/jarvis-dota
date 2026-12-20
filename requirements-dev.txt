@@ -1,0 +1,5 @@
+-r requirements.txt
+pytest>=8.0
+lupa>=2.2
+pyinstaller>=6.6
+pyyaml>=6.0

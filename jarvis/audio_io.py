@@ -3,37 +3,79 @@ from __future__ import annotations
 import io
 import json
 import logging
-import shutil
+import os
+import re
 import threading
 import time
-import urllib.request
 import wave
-import zipfile
 from collections import deque
-from typing import Callable
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
-import pyaudiowpatch as pyaudio
-from vosk import KaldiRecognizer, Model, SetLogLevel
 
-from jarvis.config import MODELS_DIR, VOSK_MODEL_DIR, VOSK_MODEL_URL, settings
+from jarvis.i18n import tr
+from jarvis import config, installer
+from jarvis.config import normalize_lang, settings
 from jarvis.state import JarvisState
+
+try:  # heavy native libs are absent on Linux/CI
+    import pyaudiowpatch as pyaudio
+except ImportError:  # pragma: no cover
+    pyaudio = None  # type: ignore[assignment]
+try:
+    from vosk import KaldiRecognizer, Model, SetLogLevel
+except ImportError:  # pragma: no cover
+    KaldiRecognizer = Model = SetLogLevel = None  # type: ignore[assignment,misc]
 
 log = logging.getLogger("jarvis.audio")
 
 TARGET_RATE = 16000
 MIC_CHUNK_FRAMES = 1600  # 100 ms at 16 kHz
 
-WAKE_VARIANTS = ("джарвис", "джарвиз", "ярвис", "жарвис", "джарвес")
+WAKE_VARIANTS: dict[str, tuple[str, ...]] = {
+    "ru": ("джарвис", "джарвиз", "ярвис", "жарвис", "джарвес"),
+    "en": ("jarvis", "jarviz", "jarvice", "jarves", "jarvas"),
+}
 
 _pa_lock = threading.Lock()
-_pa_instance: pyaudio.PyAudio | None = None
+_pa_instance: Any = None
 
 
-def get_pyaudio() -> pyaudio.PyAudio:
+def state_lang(state: object) -> str:
+    """Current UI/voice language of the state (lead adds state.get_lang); defaults to ru."""
+    getter = getattr(state, "get_lang", None)
+    return normalize_lang(getter() if callable(getter) else config.DEFAULT_LANG)
+
+
+def wake_variants(lang: str, custom: str = "") -> tuple[str, ...]:
+    """Wake phrases for lang; a custom WAKE_WORD joins the list when its script matches the language."""
+    lang = normalize_lang(lang)
+    variants = WAKE_VARIANTS[lang]
+    custom = custom.strip().lower()
+    if custom and bool(re.search("[а-яё]", custom)) == (lang == "ru"):
+        variants = (custom, *variants)
+    return variants
+
+
+def wake_regex(lang: str, custom: str = "") -> re.Pattern[str]:
+    return re.compile("|".join(re.escape(v) for v in wake_variants(lang, custom)))
+
+
+def contains_wake_word(text: str, lang: str, custom: str = "") -> bool:
+    return bool(text) and wake_regex(lang, custom).search(text.lower()) is not None
+
+
+def strip_wake_words(text: str, lang: str, custom: str = "") -> str:
+    return " ".join(wake_regex(lang, custom).sub(" ", text.lower()).split())
+
+
+def get_pyaudio() -> Any:
     global _pa_instance
     with _pa_lock:
         if _pa_instance is None:
+            if pyaudio is None:
+                raise RuntimeError("PyAudioWPatch is not available on this platform")
             _pa_instance = pyaudio.PyAudio()
         return _pa_instance
 
@@ -73,7 +115,7 @@ class TeammateAudioBuffer:
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
-        self.device_name: str = "Поиск WASAPI Loopback..."
+        self.device_name: str = tr("audio_search", state_lang(state))
 
     def start(self) -> None:
         self._stop_event.clear()
@@ -128,10 +170,14 @@ class TeammateAudioBuffer:
         while not self._stop_event.is_set():
             stream = None
             try:
+                session = self._state.lua_session()
+                if not session or not self._state.get_flags()[2]:
+                    self._stop_event.wait(0.2)
+                    continue
                 pa = get_pyaudio()
                 loopback = pa.get_default_wasapi_loopback()
                 if not loopback:
-                    self.device_name = "Не найдено (WASAPI Loopback)"
+                    self.device_name = tr("audio_missing", state_lang(self._state))
                     self._stop_event.wait(5.0)
                     continue
 
@@ -141,7 +187,7 @@ class TeammateAudioBuffer:
                 frames_per_buf = max(256, int(src_rate * 0.1))
 
                 def _callback(in_data, frame_count, time_info, status):
-                    if self._stop_event.is_set():
+                    if self._stop_event.is_set() or self._state.lua_session() != session:
                         return (None, pyaudio.paComplete)
                     _, _, spy_on = self._state.get_flags()
                     if not spy_on or self._state.is_tts_muted_window() or not in_data:
@@ -170,14 +216,16 @@ class TeammateAudioBuffer:
                 had_error = False
 
                 while not self._stop_event.is_set() and stream.is_active():
-                    self._stop_event.wait(0.5)
+                    if self._state.lua_session() != session or not self._state.get_flags()[2]:
+                        break
+                    self._stop_event.wait(0.2)
 
-                if not self._stop_event.is_set():
+                if not self._stop_event.is_set() and self._state.lua_session() == session and self._state.get_flags()[2]:
                     raise RuntimeError("WASAPI loopback stream stopped")
             except Exception as exc:
-                self.device_name = f"Ожидание аудиовыхода ({exc})"
+                self.device_name = tr("audio_wait", state_lang(self._state))
                 if not had_error:
-                    log.info("WASAPI loopback временно недоступен (аудиовыход в спящем режиме), жду пробуждения...")
+                    log.info(self.device_name)
                     had_error = True
                 self._stop_event.wait(5.0)
             finally:
@@ -190,52 +238,73 @@ class TeammateAudioBuffer:
                         stream.close()
                     except Exception:
                         pass
+                    with self._lock:
+                        self._chunks.clear()
 
 
-def ensure_vosk_model() -> Model | None:
-    SetLogLevel(-1)
-    if VOSK_MODEL_DIR.exists():
+def _vosk_path(lang: str) -> str:
+    path = str(config.vosk_model_dir(lang))
+    if os.name == "nt" and not path.isascii():
+        # Some Windows Vosk builds use narrow paths. Never change process cwd.
         try:
-            return Model(str(VOSK_MODEL_DIR))
-        except Exception as exc:
-            log.warning("Failed to load existing Vosk model: %s", exc)
+            relative = os.path.relpath(path)
+            if relative.isascii():
+                return relative
+        except ValueError:
+            pass
+        import ctypes
+        buf = ctypes.create_unicode_buffer(32768)
+        size = ctypes.windll.kernel32.GetShortPathNameW(path, buf, len(buf))
+        if 0 < size < len(buf) and buf.value.isascii():
+            return buf.value
+    return path
 
-    MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    zip_path = MODELS_DIR / "vosk-model-small-ru-0.22.zip"
+
+def ensure_vosk_model(lang: str) -> Any | None:
+    """Load the Vosk model of lang if it is already on disk. Downloading is installer's job."""
+    if Model is None or not installer.vosk_ready(lang):
+        return None
+    SetLogLevel(-1)
     try:
-        log.info("Downloading offline Russian wake-word model (~45 MB)...")
-        urllib.request.urlretrieve(VOSK_MODEL_URL, zip_path)
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            zf.extractall(MODELS_DIR)
-        zip_path.unlink(missing_ok=True)
-        if VOSK_MODEL_DIR.exists():
-            log.info("Russian wake-word model ready.")
-            return Model(str(VOSK_MODEL_DIR))
+        return Model(_vosk_path(lang))
     except Exception as exc:
-        log.warning("Could not download Vosk wake-word model (Push-to-Talk still works): %s", exc)
-        if zip_path.exists():
-            zip_path.unlink(missing_ok=True)
-        if VOSK_MODEL_DIR.exists():
-            shutil.rmtree(VOSK_MODEL_DIR, ignore_errors=True)
-    return None
+        log.warning("Failed to load Vosk model (%s): %s", lang, exc)
+        return None
 
 
 class MicListener:
-    """Listens to the default microphone for Push-to-Talk and offline Russian wake-word."""
+    """Listens to the default microphone for Push-to-Talk and the offline wake word of the current language."""
 
     def __init__(
         self,
         state: JarvisState,
         on_utterance: Callable[[bytes, str], None],
         on_interrupt: Callable[[], None],
+        on_wake_state_changed: Callable[[bool, str], None] | None = None,
     ) -> None:
         self._state = state
         self._on_utterance = on_utterance
         self._on_interrupt = on_interrupt
+        self._on_wake_state_changed = on_wake_state_changed
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
-        self.mic_name: str = "Поиск микрофона..."
-        self.wake_ready: bool = False
+        self._model: Any | None = None
+        self._model_lang = ""
+        self._fetching_lang = ""
+        self._reload = threading.Event()
+        self._wake_ready = False
+        self._listen_pending = 0.0
+        self._listen_until = 0.0
+        self.mic_name: str = tr('audio_io_mic_search', state_lang(state))
+
+    def open_listen_window(self, seconds: float) -> None:
+        """Listen for one phrase without the wake word; counted from the end of the current speech."""
+        self._listen_pending = max(0.0, float(seconds))
+
+    @property
+    def wake_ready(self) -> bool:
+        """True when the wake-word model for the current language is loaded (else only Push-to-Talk works)."""
+        return self._wake_ready
 
     def start(self) -> None:
         self._stop_event.clear()
@@ -249,36 +318,74 @@ class MicListener:
     def stop(self) -> None:
         self._stop_event.set()
 
-    @staticmethod
-    def _contains_wake_word(text: str) -> bool:
-        if not text:
-            return False
-        low = text.lower()
-        custom = settings.wake_word
-        if custom and custom in low:
-            return True
-        return any(variant in low for variant in WAKE_VARIANTS)
+    def _set_wake_ready(self, ready: bool, lang: str) -> None:
+        changed = ready != self._wake_ready
+        self._wake_ready = ready
+        if changed and self._on_wake_state_changed is not None:
+            try:
+                self._on_wake_state_changed(ready, lang)
+            except Exception:
+                log.exception("on_wake_state_changed failed")
 
-    @staticmethod
-    def _strip_wake_words(text: str) -> str:
-        out = text.lower()
-        custom = settings.wake_word
-        if custom:
-            out = out.replace(custom, " ")
-        for variant in WAKE_VARIANTS:
-            out = out.replace(variant, " ")
-        return " ".join(out.split()).strip()
+    def _on_models_ready(self, lang: str, ok: bool) -> None:
+        self._fetching_lang = ""
+        if ok:
+            self._reload.set()
+
+    def _needs_model_refresh(self) -> bool:
+        return self._reload.is_set() or state_lang(self._state) != self._model_lang
+
+    def _load_recognizer(self) -> Any | None:
+        """(Re)load the model for the current language; fetch it in background if missing."""
+        lang = state_lang(self._state)
+        self._reload.clear()
+        self._model_lang = lang
+        self._model = ensure_vosk_model(lang)
+        if self._model is None and self._fetching_lang != lang and installer.ensure_models_for_lang(
+            lang, background=True, on_ready=self._on_models_ready
+        ):
+            self._fetching_lang = lang
+        self._set_wake_ready(self._model is not None, lang)
+        return KaldiRecognizer(self._model, TARGET_RATE) if self._model is not None else None
+
+    def transcribe_local(self, wav_bytes: bytes, lang: str) -> str:
+        model = self._model
+        if model is None or lang != self._model_lang or KaldiRecognizer is None:
+            return ""
+        try:
+            with wave.open(io.BytesIO(wav_bytes), "rb") as wav:
+                if wav.getnchannels() != 1 or wav.getsampwidth() != 2 or wav.getframerate() != TARGET_RATE:
+                    return ""
+                decoder = KaldiRecognizer(model, TARGET_RATE)
+                parts = []
+                while data := wav.readframes(4000):
+                    if decoder.AcceptWaveform(data):
+                        parts.append(json.loads(decoder.Result()).get("text", ""))
+                parts.append(json.loads(decoder.FinalResult()).get("text", ""))
+                return self._strip_wake_words(" ".join(parts).strip())
+        except (ValueError, RuntimeError, EOFError, wave.Error):
+            return ""
+
+    def _contains_wake_word(self, text: str) -> bool:
+        return contains_wake_word(text, state_lang(self._state), settings.wake_word)
+
+    def _strip_wake_words(self, text: str) -> str:
+        return strip_wake_words(text, state_lang(self._state), settings.wake_word)
 
     def _run(self) -> None:
-        vosk_model = ensure_vosk_model()
-        self.wake_ready = vosk_model is not None
-
         while not self._stop_event.is_set():
+            session = self._state.lua_session()
+            if not session:
+                self._stop_event.wait(0.2)
+                continue
             stream = None
             try:
+                recognizer = self._load_recognizer()
+                if self._state.lua_session() != session:
+                    continue
                 pa = get_pyaudio()
                 dev_info = pa.get_default_input_device_info()
-                self.mic_name = str(dev_info.get("name", "Микрофон по умолчанию"))
+                self.mic_name = str(dev_info.get("name", tr('audio_io_mic_default', state_lang(self._state))))
                 dev_index = int(dev_info["index"])
 
                 src_rate = TARGET_RATE
@@ -304,7 +411,6 @@ class MicListener:
                         frames_per_buffer=src_frames,
                     )
 
-                recognizer = KaldiRecognizer(vosk_model, TARGET_RATE) if vosk_model else None
                 pre_roll: deque[bytes] = deque(maxlen=7)
 
                 mode = "idle"
@@ -317,8 +423,12 @@ class MicListener:
 
                 log.info("Microphone active: %s (%d Hz)", self.mic_name, src_rate)
 
-                while not self._stop_event.is_set():
+                while not self._stop_event.is_set() and self._state.lua_session() == session:
+                    if self._needs_model_refresh():
+                        recognizer = self._load_recognizer()
                     raw = stream.read(src_frames, exception_on_overflow=False)
+                    if self._state.lua_session() != session:
+                        break
                     if src_rate != TARGET_RATE:
                         arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
                         pcm_16k = _resample_to_16k_mono(arr, src_rate, 1).tobytes()
@@ -332,8 +442,29 @@ class MicListener:
                     ptt, wake_on, _ = self._state.get_flags()
                     now = time.time()
 
+                    if self._listen_pending > 0 and not self._state.is_tts_muted_window():
+                        self._listen_until = now + self._listen_pending
+                        self._listen_pending = 0.0
+
                     if mode == "idle":
                         pre_roll.append(pcm_16k)
+                        if self._listen_until > now and rms > max(0.02, ambient_rms * 2.5):
+                            self._listen_until = 0.0
+                            self._on_interrupt()
+                            mode = "wake"
+                            rec_chunks = list(pre_roll)
+                            rec_chunks.append(pcm_16k)
+                            rec_start = now
+                            last_speech = now
+                            speech_detected_after_wake = True
+                            prev_vosk_text = ""
+                            self._state.set_hud(
+                                status="listening",
+                                title="J.A.R.V.I.S.",
+                                subtitle=tr('audio_io_listening', state_lang(self._state)),
+                                audio_level=mic_level,
+                            )
+                            continue
                         if rms < 0.06:
                             ambient_rms = ambient_rms * 0.96 + rms * 0.04
                         if ptt:
@@ -345,7 +476,7 @@ class MicListener:
                             self._state.set_hud(
                                 status="listening",
                                 title="J.A.R.V.I.S.",
-                                subtitle="Слушаю вас, сэр...",
+                                subtitle=tr('audio_io_listening', state_lang(self._state)),
                                 audio_level=mic_level,
                             )
                             continue
@@ -369,7 +500,7 @@ class MicListener:
                                 self._state.set_hud(
                                     status="listening",
                                     title="J.A.R.V.I.S.",
-                                    subtitle="Слушаю вас, сэр...",
+                                    subtitle=tr('audio_io_listening', state_lang(self._state)),
                                     audio_level=mic_level,
                                 )
                                 continue
@@ -384,7 +515,7 @@ class MicListener:
                             if recognizer is not None:
                                 recognizer.Reset()
                             if len(pcm_all) >= TARGET_RATE * 2 * 0.35:
-                                self._dispatch_utterance(pcm_all, "ptt")
+                                self._dispatch_utterance(pcm_all, "ptt", session)
                             else:
                                 self._state.set_hud(status="idle", audio_level=0.0)
 
@@ -432,15 +563,16 @@ class MicListener:
                             if recognizer is not None:
                                 recognizer.Reset()
                             if len(pcm_all) >= TARGET_RATE * 2 * 0.55:
-                                self._dispatch_utterance(pcm_all, "wake")
+                                self._dispatch_utterance(pcm_all, "wake", session)
                             else:
                                 self._state.set_hud(status="idle", audio_level=0.0)
 
             except Exception as exc:
-                self.mic_name = f"Ошибка микрофона ({exc})"
+                self.mic_name = f"{tr('audio_io_mic_error', state_lang(self._state))} ({exc})"
                 log.warning("Microphone error: %s; retrying in 3s", exc)
                 time.sleep(3.0)
             finally:
+                self._listen_pending = self._listen_until = 0.0
                 if stream is not None:
                     try:
                         stream.stop_stream()
@@ -448,11 +580,14 @@ class MicListener:
                     except Exception:
                         pass
 
-    def _dispatch_utterance(self, pcm_bytes: bytes, source: str) -> None:
+    def _dispatch_utterance(self, pcm_bytes: bytes, source: str, session: int) -> None:
+        def deliver() -> None:
+            if self._state.lua_session() == session:
+                self._on_utterance(wav_bytes, source)
+
         wav_bytes = pcm16_to_wav_bytes(pcm_bytes, TARGET_RATE)
         threading.Thread(
-            target=self._on_utterance,
-            args=(wav_bytes, source),
+            target=deliver,
             name="jarvis-turn",
             daemon=True,
         ).start()

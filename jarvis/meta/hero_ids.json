@@ -1,0 +1,749 @@
+{
+ "_comment": "hero_id (OpenDota/Valve) -> internal key (as in dota_kb_data.json), English name, RU transliteration (community, not official localization). Heroes not listed here (newer ones) get ids at runtime from OpenDota /constants/heroes. Missing: bex, kez, largo, ringmaster",
+ "heroes": [
+  {
+   "id": 1,
+   "key": "antimage",
+   "name_en": "Anti-Mage",
+   "name_ru": "Антимаг"
+  },
+  {
+   "id": 2,
+   "key": "axe",
+   "name_en": "Axe",
+   "name_ru": "Акс"
+  },
+  {
+   "id": 3,
+   "key": "bane",
+   "name_en": "Bane",
+   "name_ru": "Бейн"
+  },
+  {
+   "id": 4,
+   "key": "bloodseeker",
+   "name_en": "Bloodseeker",
+   "name_ru": "Бладсикер"
+  },
+  {
+   "id": 5,
+   "key": "crystal_maiden",
+   "name_en": "Crystal Maiden",
+   "name_ru": "Кристальная Дева"
+  },
+  {
+   "id": 6,
+   "key": "drow_ranger",
+   "name_en": "Drow Ranger",
+   "name_ru": "Дроу Рейнджер"
+  },
+  {
+   "id": 7,
+   "key": "earthshaker",
+   "name_en": "Earthshaker",
+   "name_ru": "Эртшейкер"
+  },
+  {
+   "id": 8,
+   "key": "juggernaut",
+   "name_en": "Juggernaut",
+   "name_ru": "Джаггернаут"
+  },
+  {
+   "id": 9,
+   "key": "mirana",
+   "name_en": "Mirana",
+   "name_ru": "Мирана"
+  },
+  {
+   "id": 10,
+   "key": "morphling",
+   "name_en": "Morphling",
+   "name_ru": "Морфлинг"
+  },
+  {
+   "id": 11,
+   "key": "nevermore",
+   "name_en": "Shadow Fiend",
+   "name_ru": "Шадоу Финд"
+  },
+  {
+   "id": 12,
+   "key": "phantom_lancer",
+   "name_en": "Phantom Lancer",
+   "name_ru": "Фантом Лансер"
+  },
+  {
+   "id": 13,
+   "key": "puck",
+   "name_en": "Puck",
+   "name_ru": "Пак"
+  },
+  {
+   "id": 14,
+   "key": "pudge",
+   "name_en": "Pudge",
+   "name_ru": "Пудж"
+  },
+  {
+   "id": 15,
+   "key": "razor",
+   "name_en": "Razor",
+   "name_ru": "Рэйзор"
+  },
+  {
+   "id": 16,
+   "key": "sand_king",
+   "name_en": "Sand King",
+   "name_ru": "Сэнд Кинг"
+  },
+  {
+   "id": 17,
+   "key": "storm_spirit",
+   "name_en": "Storm Spirit",
+   "name_ru": "Шторм Спирит"
+  },
+  {
+   "id": 18,
+   "key": "sven",
+   "name_en": "Sven",
+   "name_ru": "Свен"
+  },
+  {
+   "id": 19,
+   "key": "tiny",
+   "name_en": "Tiny",
+   "name_ru": "Тини"
+  },
+  {
+   "id": 20,
+   "key": "vengefulspirit",
+   "name_en": "Vengeful Spirit",
+   "name_ru": "Венджфул Спирит"
+  },
+  {
+   "id": 21,
+   "key": "windrunner",
+   "name_en": "Windranger",
+   "name_ru": "Виндранер"
+  },
+  {
+   "id": 22,
+   "key": "zuus",
+   "name_en": "Zeus",
+   "name_ru": "Зевс"
+  },
+  {
+   "id": 23,
+   "key": "kunkka",
+   "name_en": "Kunkka",
+   "name_ru": "Кунка"
+  },
+  {
+   "id": 25,
+   "key": "lina",
+   "name_en": "Lina",
+   "name_ru": "Лина"
+  },
+  {
+   "id": 26,
+   "key": "lion",
+   "name_en": "Lion",
+   "name_ru": "Лион"
+  },
+  {
+   "id": 27,
+   "key": "shadow_shaman",
+   "name_en": "Shadow Shaman",
+   "name_ru": "Шадоу Шаман"
+  },
+  {
+   "id": 28,
+   "key": "slardar",
+   "name_en": "Slardar",
+   "name_ru": "Сладар"
+  },
+  {
+   "id": 29,
+   "key": "tidehunter",
+   "name_en": "Tidehunter",
+   "name_ru": "Тайдхантер"
+  },
+  {
+   "id": 30,
+   "key": "witch_doctor",
+   "name_en": "Witch Doctor",
+   "name_ru": "Витч Доктор"
+  },
+  {
+   "id": 31,
+   "key": "lich",
+   "name_en": "Lich",
+   "name_ru": "Лич"
+  },
+  {
+   "id": 32,
+   "key": "riki",
+   "name_en": "Riki",
+   "name_ru": "Рики"
+  },
+  {
+   "id": 33,
+   "key": "enigma",
+   "name_en": "Enigma",
+   "name_ru": "Энигма"
+  },
+  {
+   "id": 34,
+   "key": "tinker",
+   "name_en": "Tinker",
+   "name_ru": "Тинкер"
+  },
+  {
+   "id": 35,
+   "key": "sniper",
+   "name_en": "Sniper",
+   "name_ru": "Снайпер"
+  },
+  {
+   "id": 36,
+   "key": "necrolyte",
+   "name_en": "Necrophos",
+   "name_ru": "Некрофос"
+  },
+  {
+   "id": 37,
+   "key": "warlock",
+   "name_en": "Warlock",
+   "name_ru": "Варлок"
+  },
+  {
+   "id": 38,
+   "key": "beastmaster",
+   "name_en": "Beastmaster",
+   "name_ru": "Бистмастер"
+  },
+  {
+   "id": 39,
+   "key": "queenofpain",
+   "name_en": "Queen of Pain",
+   "name_ru": "Квин оф Пейн"
+  },
+  {
+   "id": 40,
+   "key": "venomancer",
+   "name_en": "Venomancer",
+   "name_ru": "Веномансер"
+  },
+  {
+   "id": 41,
+   "key": "faceless_void",
+   "name_en": "Faceless Void",
+   "name_ru": "Фейслесс Войд"
+  },
+  {
+   "id": 42,
+   "key": "skeleton_king",
+   "name_en": "Wraith King",
+   "name_ru": "Рейф Кинг"
+  },
+  {
+   "id": 43,
+   "key": "death_prophet",
+   "name_en": "Death Prophet",
+   "name_ru": "Дэт Профет"
+  },
+  {
+   "id": 44,
+   "key": "phantom_assassin",
+   "name_en": "Phantom Assassin",
+   "name_ru": "Фантом Ассасин"
+  },
+  {
+   "id": 45,
+   "key": "pugna",
+   "name_en": "Pugna",
+   "name_ru": "Пугна"
+  },
+  {
+   "id": 46,
+   "key": "templar_assassin",
+   "name_en": "Templar Assassin",
+   "name_ru": "Темплар Ассасин"
+  },
+  {
+   "id": 47,
+   "key": "viper",
+   "name_en": "Viper",
+   "name_ru": "Вайпер"
+  },
+  {
+   "id": 48,
+   "key": "luna",
+   "name_en": "Luna",
+   "name_ru": "Луна"
+  },
+  {
+   "id": 49,
+   "key": "dragon_knight",
+   "name_en": "Dragon Knight",
+   "name_ru": "Дракон Найт"
+  },
+  {
+   "id": 50,
+   "key": "dazzle",
+   "name_en": "Dazzle",
+   "name_ru": "Дэззл"
+  },
+  {
+   "id": 51,
+   "key": "rattletrap",
+   "name_en": "Clockwerk",
+   "name_ru": "Клокверк"
+  },
+  {
+   "id": 52,
+   "key": "leshrac",
+   "name_en": "Leshrac",
+   "name_ru": "Лешрак"
+  },
+  {
+   "id": 53,
+   "key": "furion",
+   "name_en": "Nature's Prophet",
+   "name_ru": "Нейчурс Профет"
+  },
+  {
+   "id": 54,
+   "key": "life_stealer",
+   "name_en": "Lifestealer",
+   "name_ru": "Лайфстилер"
+  },
+  {
+   "id": 55,
+   "key": "dark_seer",
+   "name_en": "Dark Seer",
+   "name_ru": "Дарк Сир"
+  },
+  {
+   "id": 56,
+   "key": "clinkz",
+   "name_en": "Clinkz",
+   "name_ru": "Клинкз"
+  },
+  {
+   "id": 57,
+   "key": "omniknight",
+   "name_en": "Omniknight",
+   "name_ru": "Омнайт"
+  },
+  {
+   "id": 58,
+   "key": "enchantress",
+   "name_en": "Enchantress",
+   "name_ru": "Энчантресс"
+  },
+  {
+   "id": 59,
+   "key": "huskar",
+   "name_en": "Huskar",
+   "name_ru": "Хускар"
+  },
+  {
+   "id": 60,
+   "key": "night_stalker",
+   "name_en": "Night Stalker",
+   "name_ru": "Найт Сталкер"
+  },
+  {
+   "id": 61,
+   "key": "broodmother",
+   "name_en": "Broodmother",
+   "name_ru": "Бруд Мазер"
+  },
+  {
+   "id": 62,
+   "key": "bounty_hunter",
+   "name_en": "Bounty Hunter",
+   "name_ru": "Баунти Хантер"
+  },
+  {
+   "id": 63,
+   "key": "weaver",
+   "name_en": "Weaver",
+   "name_ru": "Вивер"
+  },
+  {
+   "id": 64,
+   "key": "jakiro",
+   "name_en": "Jakiro",
+   "name_ru": "Джакиро"
+  },
+  {
+   "id": 65,
+   "key": "batrider",
+   "name_en": "Batrider",
+   "name_ru": "Бэтрайдер"
+  },
+  {
+   "id": 66,
+   "key": "chen",
+   "name_en": "Chen",
+   "name_ru": "Чен"
+  },
+  {
+   "id": 67,
+   "key": "spectre",
+   "name_en": "Spectre",
+   "name_ru": "Спектра"
+  },
+  {
+   "id": 68,
+   "key": "ancient_apparition",
+   "name_en": "Ancient Apparition",
+   "name_ru": "Анциент Эппарейшн"
+  },
+  {
+   "id": 69,
+   "key": "doom_bringer",
+   "name_en": "Doom",
+   "name_ru": "Дум"
+  },
+  {
+   "id": 70,
+   "key": "ursa",
+   "name_en": "Ursa",
+   "name_ru": "Урса"
+  },
+  {
+   "id": 71,
+   "key": "spirit_breaker",
+   "name_en": "Spirit Breaker",
+   "name_ru": "Спирит Брейкер"
+  },
+  {
+   "id": 72,
+   "key": "gyrocopter",
+   "name_en": "Gyrocopter",
+   "name_ru": "Гирокоптер"
+  },
+  {
+   "id": 73,
+   "key": "alchemist",
+   "name_en": "Alchemist",
+   "name_ru": "Алхимик"
+  },
+  {
+   "id": 74,
+   "key": "invoker",
+   "name_en": "Invoker",
+   "name_ru": "Инвокер"
+  },
+  {
+   "id": 75,
+   "key": "silencer",
+   "name_en": "Silencer",
+   "name_ru": "Силенсер"
+  },
+  {
+   "id": 76,
+   "key": "obsidian_destroyer",
+   "name_en": "Outworld Destroyer",
+   "name_ru": "Аутворлд Дестроер"
+  },
+  {
+   "id": 77,
+   "key": "lycan",
+   "name_en": "Lycan",
+   "name_ru": "Ликан"
+  },
+  {
+   "id": 78,
+   "key": "brewmaster",
+   "name_en": "Brewmaster",
+   "name_ru": "Брюмастер"
+  },
+  {
+   "id": 79,
+   "key": "shadow_demon",
+   "name_en": "Shadow Demon",
+   "name_ru": "Шадоу Демон"
+  },
+  {
+   "id": 80,
+   "key": "lone_druid",
+   "name_en": "Lone Druid",
+   "name_ru": "Лон Друид"
+  },
+  {
+   "id": 81,
+   "key": "chaos_knight",
+   "name_en": "Chaos Knight",
+   "name_ru": "Хаос Найт"
+  },
+  {
+   "id": 82,
+   "key": "meepo",
+   "name_en": "Meepo",
+   "name_ru": "Мипо"
+  },
+  {
+   "id": 83,
+   "key": "treant",
+   "name_en": "Treant Protector",
+   "name_ru": "Трент"
+  },
+  {
+   "id": 84,
+   "key": "ogre_magi",
+   "name_en": "Ogre Magi",
+   "name_ru": "Огр Маги"
+  },
+  {
+   "id": 85,
+   "key": "undying",
+   "name_en": "Undying",
+   "name_ru": "Андаинг"
+  },
+  {
+   "id": 86,
+   "key": "rubick",
+   "name_en": "Rubick",
+   "name_ru": "Рубик"
+  },
+  {
+   "id": 87,
+   "key": "disruptor",
+   "name_en": "Disruptor",
+   "name_ru": "Дисраптор"
+  },
+  {
+   "id": 88,
+   "key": "nyx_assassin",
+   "name_en": "Nyx Assassin",
+   "name_ru": "Никс Ассасин"
+  },
+  {
+   "id": 89,
+   "key": "naga_siren",
+   "name_en": "Naga Siren",
+   "name_ru": "Нага Сирена"
+  },
+  {
+   "id": 90,
+   "key": "keeper_of_the_light",
+   "name_en": "Keeper of the Light",
+   "name_ru": "Кипер оф зе Лайт"
+  },
+  {
+   "id": 91,
+   "key": "wisp",
+   "name_en": "Io",
+   "name_ru": "Ио"
+  },
+  {
+   "id": 92,
+   "key": "visage",
+   "name_en": "Visage",
+   "name_ru": "Визаж"
+  },
+  {
+   "id": 93,
+   "key": "slark",
+   "name_en": "Slark",
+   "name_ru": "Сларк"
+  },
+  {
+   "id": 94,
+   "key": "medusa",
+   "name_en": "Medusa",
+   "name_ru": "Медуза"
+  },
+  {
+   "id": 95,
+   "key": "troll_warlord",
+   "name_en": "Troll Warlord",
+   "name_ru": "Тролль Варлорд"
+  },
+  {
+   "id": 96,
+   "key": "centaur",
+   "name_en": "Centaur Warrunner",
+   "name_ru": "Кентавр"
+  },
+  {
+   "id": 97,
+   "key": "magnataur",
+   "name_en": "Magnus",
+   "name_ru": "Магнус"
+  },
+  {
+   "id": 98,
+   "key": "shredder",
+   "name_en": "Timbersaw",
+   "name_ru": "Тимберсо"
+  },
+  {
+   "id": 99,
+   "key": "bristleback",
+   "name_en": "Bristleback",
+   "name_ru": "Бристлбэк"
+  },
+  {
+   "id": 100,
+   "key": "tusk",
+   "name_en": "Tusk",
+   "name_ru": "Таск"
+  },
+  {
+   "id": 101,
+   "key": "skywrath_mage",
+   "name_en": "Skywrath Mage",
+   "name_ru": "Скайрэт Маг"
+  },
+  {
+   "id": 102,
+   "key": "abaddon",
+   "name_en": "Abaddon",
+   "name_ru": "Абаддон"
+  },
+  {
+   "id": 103,
+   "key": "elder_titan",
+   "name_en": "Elder Titan",
+   "name_ru": "Элдер Титан"
+  },
+  {
+   "id": 104,
+   "key": "legion_commander",
+   "name_en": "Legion Commander",
+   "name_ru": "Легион Коммандер"
+  },
+  {
+   "id": 105,
+   "key": "techies",
+   "name_en": "Techies",
+   "name_ru": "Течис"
+  },
+  {
+   "id": 106,
+   "key": "ember_spirit",
+   "name_en": "Ember Spirit",
+   "name_ru": "Эмбер Спирит"
+  },
+  {
+   "id": 107,
+   "key": "earth_spirit",
+   "name_en": "Earth Spirit",
+   "name_ru": "Эрт Спирит"
+  },
+  {
+   "id": 108,
+   "key": "abyssal_underlord",
+   "name_en": "Underlord",
+   "name_ru": "Андерлорд"
+  },
+  {
+   "id": 109,
+   "key": "terrorblade",
+   "name_en": "Terrorblade",
+   "name_ru": "Террорблейд"
+  },
+  {
+   "id": 110,
+   "key": "phoenix",
+   "name_en": "Phoenix",
+   "name_ru": "Феникс"
+  },
+  {
+   "id": 111,
+   "key": "oracle",
+   "name_en": "Oracle",
+   "name_ru": "Оракл"
+  },
+  {
+   "id": 112,
+   "key": "winter_wyvern",
+   "name_en": "Winter Wyvern",
+   "name_ru": "Винтер Вайверн"
+  },
+  {
+   "id": 113,
+   "key": "arc_warden",
+   "name_en": "Arc Warden",
+   "name_ru": "Арк Вардэн"
+  },
+  {
+   "id": 114,
+   "key": "monkey_king",
+   "name_en": "Monkey King",
+   "name_ru": "Манки Кинг"
+  },
+  {
+   "id": 119,
+   "key": "dark_willow",
+   "name_en": "Dark Willow",
+   "name_ru": "Дарк Виллоу"
+  },
+  {
+   "id": 120,
+   "key": "pangolier",
+   "name_en": "Pangolier",
+   "name_ru": "Панголиер"
+  },
+  {
+   "id": 121,
+   "key": "grimstroke",
+   "name_en": "Grimstroke",
+   "name_ru": "Гримстроук"
+  },
+  {
+   "id": 123,
+   "key": "hoodwink",
+   "name_en": "Hoodwink",
+   "name_ru": "Худвинк"
+  },
+  {
+   "id": 126,
+   "key": "void_spirit",
+   "name_en": "Void Spirit",
+   "name_ru": "Войд Спирит"
+  },
+  {
+   "id": 128,
+   "key": "snapfire",
+   "name_en": "Snapfire",
+   "name_ru": "Снапфайр"
+  },
+  {
+   "id": 129,
+   "key": "mars",
+   "name_en": "Mars",
+   "name_ru": "Марс"
+  },
+  {
+   "id": 135,
+   "key": "dawnbreaker",
+   "name_en": "Dawnbreaker",
+   "name_ru": "Давнбрейкер"
+  },
+  {
+   "id": 136,
+   "key": "marci",
+   "name_en": "Marci",
+   "name_ru": "Марси"
+  },
+  {
+   "id": 137,
+   "key": "primal_beast",
+   "name_en": "Primal Beast",
+   "name_ru": "Примал Бист"
+  },
+  {
+   "id": 138,
+   "key": "muerta",
+   "name_en": "Muerta",
+   "name_ru": "Муэрта"
+  }
+ ]
+}

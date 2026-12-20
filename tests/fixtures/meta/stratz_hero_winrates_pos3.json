@@ -1,0 +1,45 @@
+{
+ "ok": true,
+ "data": {
+  "heroes": [
+   {
+    "hero_id": 28,
+    "matches": 1000,
+    "wins": 540,
+    "winrate": 0.54
+   },
+   {
+    "hero_id": 2,
+    "matches": 900,
+    "wins": 468,
+    "winrate": 0.52
+   },
+   {
+    "hero_id": 29,
+    "matches": 800,
+    "wins": 424,
+    "winrate": 0.53
+   },
+   {
+    "hero_id": 96,
+    "matches": 700,
+    "wins": 357,
+    "winrate": 0.51
+   },
+   {
+    "hero_id": 14,
+    "matches": 600,
+    "wins": 294,
+    "winrate": 0.49
+   },
+   {
+    "hero_id": 129,
+    "matches": 500,
+    "wins": 265,
+    "winrate": 0.53
+   }
+  ]
+ },
+ "cached": false,
+ "fetched_at": 1000000
+}

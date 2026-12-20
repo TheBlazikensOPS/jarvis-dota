@@ -1,0 +1,6 @@
+{
+ "ok": false,
+ "code": "quota_exceeded",
+ "scope": "install",
+ "reset_at": 2000000
+}

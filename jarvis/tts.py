@@ -7,75 +7,73 @@ import re
 import socket
 import threading
 import time
-from pathlib import Path
 from typing import Any
 
-import aiohttp
-import edge_tts
-import httpx
-import miniaudio
 import numpy as np
-import pyaudiowpatch as pyaudio
-from piper_tts.config import SynthesisConfig
-from piper_tts.voice import PiperVoice
 
-from jarvis.audio_io import get_pyaudio
-from jarvis.config import MODELS_DIR
+from jarvis.i18n import tr
+from jarvis import config, installer
+from jarvis.audio_io import get_pyaudio, state_lang
 from jarvis.state import JarvisState
+
+try:  # heavy libs are absent on Linux/CI
+    import aiohttp
+    import edge_tts
+    import miniaudio
+    import pyaudiowpatch as pyaudio
+    from piper_tts.config import SynthesisConfig
+    from piper_tts.voice import PiperVoice
+except ImportError:  # pragma: no cover
+    aiohttp = edge_tts = miniaudio = pyaudio = SynthesisConfig = PiperVoice = None  # type: ignore[assignment,misc]
 
 log = logging.getLogger("jarvis.tts")
 
 EDGE_SAMPLE_RATE = 24000
 CHUNK_FRAMES = 1024
-PIPER_DIR = MODELS_DIR / "piper"
-HF_PIPER_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
+
+DEFAULT_VOICE: dict[str, str] = {"ru": "piper_dmitri", "en": "piper_ryan"}
+
+
+def _piper(lang: str, ru: str, en: str, repo_path: str) -> dict[str, Any]:
+    return {"engine": "piper", "lang": lang, "label": {"ru": ru, "en": en}, "repo_path": repo_path}
+
+
+def _edge(lang: str, ru: str, en: str, voice: str, pitch: int = 0) -> dict[str, Any]:
+    return {"engine": "edge", "lang": lang, "label": {"ru": ru, "en": en}, "voice": voice, "pitch_offset": pitch}
+
 
 VOICE_PRESETS: dict[str, dict[str, Any]] = {
-    "piper_dmitri": {
-        "engine": "piper",
-        "label": "Дмитрий Турбо",
-        "repo_path": "ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium",
-    },
-    "edge_dmitry": {
-        "engine": "edge",
-        "label": "Дмитрий Neural",
-        "voice": "ru-RU-DmitryNeural",
-        "pitch_offset": 0,
-    },
-    "edge_ultron": {
-        "engine": "edge",
-        "label": "Дмитрий Альтрон",
-        "voice": "ru-RU-DmitryNeural",
-        "pitch_offset": -8,
-    },
-    "piper_ruslan": {
-        "engine": "piper",
-        "label": "Руслан Турбо",
-        "repo_path": "ru/ru_RU/ruslan/medium/ru_RU-ruslan-medium",
-    },
-    "piper_denis": {
-        "engine": "piper",
-        "label": "Денис Турбо",
-        "repo_path": "ru/ru_RU/denis/medium/ru_RU-denis-medium",
-    },
-    "edge_andrew": {
-        "engine": "edge",
-        "label": "Эндрю Neural",
-        "voice": "en-US-AndrewMultilingualNeural",
-        "pitch_offset": -2,
-    },
-    "edge_svetlana": {
-        "engine": "edge",
-        "label": "Светлана Neural",
-        "voice": "ru-RU-SvetlanaNeural",
-        "pitch_offset": 0,
-    },
-    "piper_irina": {
-        "engine": "piper",
-        "label": "Ирина Турбо",
-        "repo_path": "ru/ru_RU/irina/medium/ru_RU-irina-medium",
-    },
+    "piper_dmitri": _piper("ru", "Дмитрий Турбо", "Dmitri Turbo", "ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium"),
+    "edge_dmitry": _edge("ru", "Дмитрий Neural", "Dmitry Neural", "ru-RU-DmitryNeural"),
+    "edge_ultron": _edge("ru", "Дмитрий Альтрон", "Dmitry Ultron", "ru-RU-DmitryNeural", -8),
+    "piper_ruslan": _piper("ru", "Руслан Турбо", "Ruslan Turbo", "ru/ru_RU/ruslan/medium/ru_RU-ruslan-medium"),
+    "piper_denis": _piper("ru", "Денис Турбо", "Denis Turbo", "ru/ru_RU/denis/medium/ru_RU-denis-medium"),
+    "edge_andrew": _edge("ru", "Эндрю Neural", "Andrew Neural", "en-US-AndrewMultilingualNeural", -2),
+    "edge_svetlana": _edge("ru", "Светлана Neural", "Svetlana Neural", "ru-RU-SvetlanaNeural"),
+    "piper_irina": _piper("ru", "Ирина Турбо", "Irina Turbo", "ru/ru_RU/irina/medium/ru_RU-irina-medium"),
+    "piper_ryan": _piper("en", "Райан Турбо", "Ryan Turbo", "en/en_US/ryan/medium/en_US-ryan-medium"),
+    "piper_lessac": _piper("en", "Лессак Турбо", "Lessac Turbo", "en/en_US/lessac/medium/en_US-lessac-medium"),
+    "piper_alan": _piper("en", "Алан Турбо", "Alan Turbo", "en/en_GB/alan/medium/en_GB-alan-medium"),
+    "edge_guy": _edge("en", "Гай Neural", "Guy Neural", "en-US-GuyNeural"),
+    "edge_ryan": _edge("en", "Райан Neural", "Ryan Neural", "en-GB-RyanNeural"),
+    "edge_aria": _edge("en", "Ария Neural", "Aria Neural", "en-US-AriaNeural"),
 }
+
+
+def resolve_voice_id(voice_id: str, lang: str) -> str:
+    """The voice itself if it exists and matches lang, else the default voice of lang."""
+    lang = config.normalize_lang(lang)
+    preset = VOICE_PRESETS.get(voice_id)
+    return voice_id if preset is not None and preset["lang"] == lang else DEFAULT_VOICE[lang]
+
+
+def voice_label(voice_id: str, lang: str) -> str:
+    return str(VOICE_PRESETS[voice_id]["label"][config.normalize_lang(lang)])
+
+
+def voices_for_lang(lang: str) -> list[str]:
+    lang = config.normalize_lang(lang)
+    return [vid for vid, p in VOICE_PRESETS.items() if p["lang"] == lang]
 
 
 def decode_mp3_to_pcm16(mp3_bytes: bytes) -> bytes:
@@ -146,7 +144,7 @@ class _EdgeLoopWorker:
             return
         try:
             asyncio.run_coroutine_threadsafe(
-                self._synth_async("Готов.", "ru-RU-DmitryNeural", "+0%", "+0Hz"),
+                self._synth_async("Ready.", "en-US-GuyNeural", "+0%", "+0Hz"),
                 self._loop,
             )
         except Exception:
@@ -163,12 +161,19 @@ class JarvisSpeaker:
         self._speak_thread: threading.Thread | None = None
         self._edge = _EdgeLoopWorker()
         self._piper_lock = threading.Lock()
-        self._piper_cache: dict[str, PiperVoice] = {}
+        self._piper_cache: dict[str, Any] = {}
         self._edge.warmup_async()
+
+    def _lang(self) -> str:
+        return state_lang(self._state)
+
+    def _current_voice_id(self) -> str:
+        voice_id, _, _ = self._state.get_voice_settings()
+        return resolve_voice_id(voice_id, self._lang())
 
     def preload_default_voice(self) -> None:
         try:
-            self._get_or_load_piper("piper_dmitri", notify_hud=False)
+            self._get_or_load_piper(DEFAULT_VOICE[self._lang()], notify_hud=False)
         except Exception as exc:
             log.warning("Default Piper preload failed: %s", exc)
 
@@ -176,13 +181,12 @@ class JarvisSpeaker:
         self._stop_event.set()
 
     def speak_test(self) -> None:
-        voice_id, _, _ = self._state.get_voice_settings()
-        preset = VOICE_PRESETS.get(voice_id, VOICE_PRESETS["piper_dmitri"])
-        sample = f"Системы в норме, сэр. Голос {preset['label']} готов к бою."
-        self.speak_async(sample, title="Тест голоса")
+        lang = self._lang()
+        label = voice_label(self._current_voice_id(), lang)
+        self.speak_async(tr("tts_test", lang, label=label), title=tr("tts_test_title", lang))
 
     def speak_async(self, text: str, title: str = "J.A.R.V.I.S.") -> None:
-        if not text.strip():
+        if not text.strip() or not self._state.lua_session():
             return
         self.stop()
         if self._speak_thread and self._speak_thread.is_alive():
@@ -197,35 +201,27 @@ class JarvisSpeaker:
         )
         self._speak_thread.start()
 
-    def _get_or_load_piper(self, voice_id: str, notify_hud: bool = True) -> PiperVoice | None:
+    def _get_or_load_piper(self, voice_id: str, notify_hud: bool = True) -> Any | None:
         with self._piper_lock:
             cached = self._piper_cache.get(voice_id)
             if cached is not None:
                 return cached
+            if PiperVoice is None:
+                return None
 
-            preset = VOICE_PRESETS[voice_id]
-            repo_path = str(preset["repo_path"])
-            stem = repo_path.rsplit("/", 1)[-1]
-            PIPER_DIR.mkdir(parents=True, exist_ok=True)
-            onnx_path = PIPER_DIR / f"{stem}.onnx"
-            json_path = PIPER_DIR / f"{stem}.onnx.json"
-
-            if not onnx_path.exists() or not json_path.exists():
+            if not installer.piper_voice_ready(voice_id):
                 if notify_hud:
+                    lang = self._lang()
                     self._state.set_hud(
                         status="thinking",
-                        title="Загрузка голоса",
-                        subtitle=f"Скачиваю {preset['label']}...",
+                        title=tr("tts_loading", lang),
+                        subtitle=tr("tts_downloading", lang, label=voice_label(voice_id, lang)),
                         audio_level=0.05,
                     )
-                log.info("Downloading Piper voice %s...", stem)
-                with httpx.Client(follow_redirects=True, timeout=120.0) as client:
-                    for ext, dst in ((".onnx", onnx_path), (".onnx.json", json_path)):
-                        if not dst.exists():
-                            r = client.get(f"{HF_PIPER_BASE}/{repo_path}{ext}")
-                            r.raise_for_status()
-                            dst.write_bytes(r.content)
+                if not installer.ensure_piper_voice(voice_id):
+                    return None
 
+            onnx_path, json_path = installer.piper_voice_paths(voice_id)
             voice = PiperVoice.load(onnx_path, config_path=json_path)
             self._piper_cache[voice_id] = voice
             return voice
@@ -314,8 +310,9 @@ class JarvisSpeaker:
         with self._play_lock:
             if self._stop_event.is_set():
                 return
-            voice_id, speed_pct, pitch_hz = self._state.get_voice_settings()
-            preset = VOICE_PRESETS.get(voice_id, VOICE_PRESETS["piper_dmitri"])
+            _, speed_pct, pitch_hz = self._state.get_voice_settings()
+            voice_id = self._current_voice_id()
+            preset = VOICE_PRESETS[voice_id]
 
             self._state.set_hud(status="speaking", title=title, subtitle=text, audio_level=0.1)
             self._state.set_tts_active(True)
@@ -327,7 +324,7 @@ class JarvisSpeaker:
                         self._speak_edge(text, preset, speed_pct, pitch_hz)
                     except Exception as exc:
                         log.warning("Edge-TTS failed (%s), falling back to Piper", exc)
-                        self._speak_piper(text, "piper_dmitri", speed_pct)
+                        self._speak_piper(text, DEFAULT_VOICE[self._lang()], speed_pct)
                 self._state.last_reply_time = time.time()
             except Exception as exc:
                 log.warning("TTS playback error: %s", exc)

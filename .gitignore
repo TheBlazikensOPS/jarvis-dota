@@ -4,6 +4,13 @@ __pycache__/
 *.pyc
 build/
 dist/
-models/
+node_modules/
 release_upload/
-*.spec
+.pytest_cache/
+*.part
+*.old
+*.new
+SHA256SUMS.txt
+
+.dev.vars
+.wrangler/

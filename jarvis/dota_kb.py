@@ -25,13 +25,13 @@ DOTA_CORE_RULES_PROMPT = """АКТУАЛЬНЫЙ ПАТЧ DOTA 2:
 
 
 def _kb_path() -> Path:
-    p1 = Path(__file__).resolve().parent / "dota_kb_data.json"
+    p1 = Path(__file__).resolve().parent / "data" / "dota_kb_data.json"
     if p1.exists():
         return p1
-    p2 = BUNDLE_DIR / "jarvis" / "dota_kb_data.json"
+    p2 = BUNDLE_DIR / "jarvis" / "data" / "dota_kb_data.json"
     if p2.exists():
         return p2
-    return APP_DIR / "jarvis" / "dota_kb_data.json"
+    return APP_DIR / "jarvis" / "data" / "dota_kb_data.json"
 
 
 @lru_cache(maxsize=1)
@@ -140,3 +140,28 @@ def build_relevant_knowledge(user_text: str, game_state: dict[str, Any] | None =
     if any(k in norm for k in ("нейтрал", "neutral", "тир", "tier", "мадстоун", "madstone")):
         out["neutral_tiers"] = tiers
     return out
+
+
+def offline_answer(text: str, lang: str) -> str:
+    """Use only entities in the question, never unrelated heroes from a snapshot."""
+    from jarvis.i18n import tr
+
+    ref = build_relevant_knowledge(text)
+    info = ""
+    if ref.get("items"):
+        item = next(iter(ref["items"].values()))
+        if item.get("cost") is not None:
+            info = tr("offline_cost", lang, name=item["name"], cost=item["cost"])
+        parts = item.get("components")
+        if parts:
+            info += " " + tr("offline_recipe", lang, items=", ".join(parts).replace("_", " "))
+        if lang == "ru" and item.get("note"):
+            info += " " + item["note"]
+    elif ref.get("heroes"):
+        hero = next(iter(ref["heroes"].values()))
+        build = hero.get("tip", "").partition("Типичный билд:")[2].strip(" .")
+        if build and not re.search(r"способност|скилл|кулдаун|skills?|abilities|cooldown", text, re.I):
+            info = tr("offline_build", lang, name=hero["name"], items=build.replace(" -> ", ", "))
+        elif hero.get("abilities"):
+            info = tr("offline_skills", lang, name=hero["name"], skills=", ".join(hero["abilities"]))
+    return tr("offline_info", lang, info=info.strip()) if info.strip() else ""

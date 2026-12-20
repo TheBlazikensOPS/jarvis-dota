@@ -6,16 +6,24 @@ from collections import deque
 from typing import Any, Callable
 
 from jarvis import __version__
+from jarvis.config import DEFAULT_LANG, normalize_lang
+
+
+LUA_TIMEOUT = 3.5
 
 
 class JarvisState:
     """Thread-safe shared state between HTTP bridge, audio threads, TTS, and LLM."""
 
-    def __init__(self) -> None:
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._deadline = 0.0
+        self._session = 0
+        self.on_disconnect: Callable[[], None] | None = None
         self._lock = threading.Lock()
         self.status: str = "idle"
         self.title: str = "J.A.R.V.I.S."
-        self.subtitle: str = "Готов к работе, сэр."
+        self.subtitle: str = ""
         self.audio_level: float = 0.0
         self.last_reply_time: float = 0.0
 
@@ -39,6 +47,11 @@ class JarvisState:
 
         self.in_game: bool = False
         self.game: dict[str, Any] = {}
+        self.menu: dict[str, Any] = {}
+        self.lang: str = DEFAULT_LANG
+        self.lua_version: str = ""
+        self.on_match_result: Callable[[dict[str, Any]], None] | None = None
+        self._last_result_seq: int | None = None
         self.last_lua_ping: float = 0.0
 
         self.tts_active: bool = False
@@ -94,6 +107,25 @@ class JarvisState:
         with self._lock:
             return self.wake_silence_sec
 
+    def _expire_locked(self, now: float) -> None:
+        if not self._deadline or now < self._deadline:
+            return
+        self._deadline = self.last_lua_ping = 0.0
+        self.ptt = self.in_game = False
+        self.game, self.menu = {}, {}
+        self._last_result_seq = None
+        self._commands.clear()
+        self._history.clear()
+        self.status, self.subtitle, self.audio_level = "idle", "", 0.0
+        # The callback only cancels pending work. It must not re-enter state.
+        if self.on_disconnect:
+            self.on_disconnect()
+
+    def lua_session(self) -> int:
+        with self._lock:
+            self._expire_locked(self._clock())
+            return self._session if self._deadline else 0
+
     def update_from_lua(self, payload: dict[str, Any]) -> dict[str, Any]:
         now = time.time()
         trigger_test = False
@@ -102,6 +134,8 @@ class JarvisState:
         lua_logs = payload.get("lua_logs")
 
         with self._lock:
+            tick = self._clock()
+            self._expire_locked(tick)
             new_ptt = bool(payload.get("ptt", False))
             if new_ptt != self.ptt:
                 self.ptt = new_ptt
@@ -140,11 +174,22 @@ class JarvisState:
                     self.last_bug_seq = bseq
                     bug_payload = dict(raw_bug)
 
+            if "lang" in payload:
+                self.lang = normalize_lang(payload["lang"])
+            if "lua_version" in payload:
+                self.lua_version = str(payload["lua_version"] or "")
+
             self.in_game = bool(payload.get("in_game", False))
             game_data = payload.get("game")
-            if isinstance(game_data, dict):
-                self.game = game_data
-            self.last_lua_ping = now
+            self.game = game_data if isinstance(game_data, dict) else {}
+            menu_data = self.game.get("menu")
+            self.menu = dict(menu_data) if isinstance(menu_data, dict) else {}
+            if isinstance(menu_data, dict) and isinstance(payload.get("in_game"), bool):
+                if not self._deadline:
+                    self._session += 1
+                self._deadline = tick + LUA_TIMEOUT
+                self.last_lua_ping = now
+            result_event = self._detect_match_result()
 
             last_ack = int(payload.get("last_ack_id", 0) or 0)
             if last_ack > 0 and self._commands:
@@ -164,7 +209,10 @@ class JarvisState:
             cb_logs = self.on_lua_logs
             cb_bug = self.on_bug_report
             cb_open = self.on_open_logs
+            cb_result = self.on_match_result
 
+        if result_event is not None and cb_result is not None:
+            threading.Thread(target=cb_result, args=(result_event,), name="jarvis-match-result", daemon=True).start()
         if isinstance(lua_logs, list) and lua_logs and cb_logs is not None:
             cb_logs(lua_logs)
         if bug_payload is not None and cb_bug is not None:
@@ -175,8 +223,31 @@ class JarvisState:
             threading.Thread(target=cb_test, name="jarvis-test-voice", daemon=True).start()
         return resp
 
+    def _detect_match_result(self) -> dict[str, Any] | None:
+        raw = self.menu.get("result_seq")
+        if not isinstance(raw, (int, float)) or isinstance(raw, bool):
+            return None
+        seq = int(raw)
+        previous = self._last_result_seq
+        self._last_result_seq = seq
+        if previous is None or seq <= previous:
+            return None
+        return {
+            "seq": seq,
+            "action": str(self.menu.get("last_action") or ""),
+            "result": str(self.menu.get("last_result") or ""),
+            "reason": str(self.menu.get("last_reason") or ""),
+        }
+
+    def get_lang(self) -> str:
+        with self._lock:
+            return self.lang
+
     def enqueue_command(self, cmd: dict[str, Any]) -> int:
         with self._lock:
+            self._expire_locked(self._clock())
+            if not self._deadline:
+                return 0
             cmd_id = self._next_cmd_id
             self._next_cmd_id += 1
             entry = dict(cmd)
@@ -188,10 +259,19 @@ class JarvisState:
 
     def get_game_snapshot(self) -> tuple[bool, dict[str, Any]]:
         with self._lock:
+            self._expire_locked(self._clock())
             return self.in_game, dict(self.game)
+
+    def get_menu_snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            self._expire_locked(self._clock())
+            return dict(self.menu)
 
     def get_flags(self) -> tuple[bool, bool, bool]:
         with self._lock:
+            self._expire_locked(self._clock())
+            if not self._deadline:
+                return False, False, False
             return self.ptt, self.wake_enabled, self.voice_spy_enabled
 
     def add_history(self, role: str, content: str) -> None:

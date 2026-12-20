@@ -1,0 +1,28 @@
+{
+  "_note": "Hand-written fixture in the assumed raw STRATZ shape (UNVERIFIED_STRATZ_SCHEMA). Replace with a real recorded response after checking the live schema.",
+  "hero_winrates": {"data": {"heroStats": {"winDay": [
+    {"heroId": 1, "matchCount": 100, "winCount": 55},
+    {"heroId": 1, "matchCount": 100, "winCount": 45},
+    {"heroId": 2, "matchCount": 50, "winCount": 20},
+    {"heroId": 3, "matchCount": 0, "winCount": 0}
+  ]}}},
+  "counters": {"data": {"heroStats": {"matchUp": [
+    {"heroId": 5, "vs": [
+      {"heroId2": 10, "matchCount": 200, "winCount": 90},
+      {"heroId2": 11, "matchCount": 400, "winCount": 240}
+    ], "with": [{"heroId2": 12, "matchCount": 10, "winCount": 5}]}
+  ]}}},
+  "item_build": {"data": {"heroStats": {
+    "winDay": [{"heroId": 5, "matchCount": 500}, {"heroId": 5, "matchCount": 500}],
+    "itemStartingPurchase": [{"itemId": 44, "matchCount": 800}],
+    "itemFullPurchase": [
+      {"itemId": 63, "time": 12, "matchCount": 400},
+      {"itemId": 116, "time": 22, "matchCount": 300},
+      {"itemId": 116, "time": 24, "matchCount": 100},
+      {"itemId": 135, "time": 41, "matchCount": 200}
+    ]
+  }}},
+  "patch_info": {"data": {"constants": {"gameVersions": [
+    {"id": 170, "name": "7.38"}, {"id": 172, "name": "7.39"}, {"id": 171, "name": "7.38b"}
+  ]}}}
+}
