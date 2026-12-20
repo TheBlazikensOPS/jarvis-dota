@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -78,9 +79,48 @@ def render_cleanup_script(exe: Path) -> str:
     )
 
 
+def render_deferred_swap(expected: str) -> str:
+    """Only fixed filenames relative to the helper's working directory."""
+    if not re.fullmatch(r"[a-fA-F0-9]{64}", expected):
+        raise ValueError("invalid digest")
+    lines = [
+        "@echo off",
+        "setlocal DisableDelayedExpansion",
+        'if exist "JarvisVoice.exe.old" goto done',
+        # Wait for the running image to be released, then verify before renaming.
+        '"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" '
+        '-NoProfile -NonInteractive -Command "'
+        "$ErrorActionPreference='Stop'; "
+        "for($n=0; $n -lt 30; $n++){ "
+        "Start-Sleep -Seconds 1; "
+        "try { $f=[IO.File]::Open('JarvisVoice.exe','Open','ReadWrite','None'); $f.Dispose() } "
+        "catch { continue }; "
+        "$h=[Security.Cryptography.SHA256]::Create(); "
+        "$src=[IO.File]::OpenRead('JarvisVoice.exe.new'); "
+        "try { $hash=[BitConverter]::ToString($h.ComputeHash($src)).Replace('-','') } "
+        "finally { $src.Dispose(); $h.Dispose() }; "
+        "if($hash "
+        f"-eq '{expected}') {{ exit 0 }}; exit 1 "
+        '} ; exit 1"',
+        "if errorlevel 1 goto done",
+        'ren "JarvisVoice.exe" "JarvisVoice.exe.old" || goto done',
+        'ren "JarvisVoice.exe.new" "JarvisVoice.exe" || goto rollback',
+        'del /q "JarvisVoice.exe.old" 2>nul',
+        "goto done",
+        ":rollback",
+        'ren "JarvisVoice.exe.old" "JarvisVoice.exe"',
+        ":done",
+        'del /q "%~f0"',
+    ]
+    return "\r\n".join(lines) + "\r\n"
+
+
 def _spawn_detached(script: Path) -> None:
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    subprocess.Popen(["cmd.exe", "/d", "/c", script.name], cwd=script.parent, creationflags=flags, close_fds=True)  # noqa: S603,S607
+    shell = Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe"
+    subprocess.Popen([str(shell), "/d", "/c", script.name], cwd=script.parent,
+                     creationflags=flags, close_fds=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 class ExeUpdater:
@@ -195,7 +235,18 @@ class ExeUpdater:
                 self._staged = None
                 self._say("failed", err=tr("checksum_error", config.settings.language))
                 return False
-            swap_executable(self._exe, new)
+            try:
+                swap_executable(self._exe, new)
+            except OSError as busy:
+                if (getattr(busy, "winerror", None) not in (5, 32) or self._exe.name != EXE_NAME
+                        or not self._exe.is_file() or not new.is_file()):
+                    raise
+                helper = self._exe.with_name("jarvis_update_deferred.cmd")
+                helper.write_bytes(render_deferred_swap(expected).encode("ascii"))
+                self._spawn(helper)
+                self._staged = None
+                self._say("deferred", ver=ver)
+                return True
         except OSError as exc:
             self._say("failed", err=str(exc))
             return False

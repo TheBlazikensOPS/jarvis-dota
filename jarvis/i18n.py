@@ -20,6 +20,7 @@ _TEXTS: dict[str, dict[str, str]] = {
     "updater_staged": {"ru": "[J.A.R.V.I.S.] Версия {ver} загружена и проверена. Она установится при выходе из Jarvis.", "en": "[J.A.R.V.I.S.] Version {ver} downloaded and verified. It will be installed when Jarvis exits."},
     "updater_in_game": {"ru": "[J.A.R.V.I.S.] Обновление {ver} отложено: идёт матч.", "en": "[J.A.R.V.I.S.] Update {ver} postponed: a match is in progress."},
     "updater_failed": {"ru": "[J.A.R.V.I.S.] Не удалось обновиться: {err}", "en": "[J.A.R.V.I.S.] Update failed: {err}"},
+    "updater_deferred": {"ru": "Файл занят. После выхода помощник повторит установку версии {ver}.", "en": "File in use. The helper will retry installing version {ver} after exit."},
     "updater_swapped": {"ru": "[J.A.R.V.I.S.] Обновление {ver} установлено, запустите Jarvis снова.", "en": "[J.A.R.V.I.S.] Update {ver} installed, start Jarvis again."},
     "audio_io_mic_search": {"ru": "Поиск микрофона...", "en": "Searching for microphone..."},
     "audio_io_mic_default": {"ru": "Микрофон по умолчанию", "en": "Default microphone"},

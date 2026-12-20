@@ -163,3 +163,40 @@ def test_release_redirects_with_shared_client(tmp_path):
         assert exe.read_bytes() == NEW_EXE
         assert "%~dp0JarvisVoice.exe.old" in scripts[0].read_text()
         assert b"\\r\\r\\n" not in scripts[0].read_bytes()
+
+
+def test_deferred_self_swap(tmp_path, monkeypatch):
+    upd, exe, scripts = _make(tmp_path, _http())
+    assert upd.check().status == "staged"
+
+    def busy(*args):
+        exc = PermissionError()
+        exc.winerror = 32
+        raise exc
+
+    monkeypatch.setattr(updater, "swap_executable", busy)
+    assert upd.apply_on_exit()
+    assert exe.read_bytes() == b"old-exe"
+    script = scripts[0].read_text()
+    assert hashlib.sha256(NEW_EXE).hexdigest() in script and ":rollback" in script
+    assert not upd.apply_on_exit()
+
+
+@pytest.mark.skipif(updater.os.name != "nt", reason="Windows helper")
+@pytest.mark.parametrize("valid", [True, False])
+def test_windows_helper_checks_digest_before_rename(tmp_path, valid):
+    import time
+
+    exe = tmp_path / "JarvisVoice.exe"
+    exe.write_bytes(b"old")
+    new = tmp_path / "JarvisVoice.exe.new"
+    new.write_bytes(NEW_EXE if valid else b"incomplete")
+    script = tmp_path / "jarvis_update_deferred.cmd"
+    script.write_bytes(updater.render_deferred_swap(hashlib.sha256(NEW_EXE).hexdigest()).encode("ascii"))
+    updater._spawn_detached(script)
+    deadline = time.monotonic() + 40
+    while script.exists() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not script.exists()
+    assert exe.read_bytes() == (NEW_EXE if valid else b"old")
+    assert not (tmp_path / "JarvisVoice.exe.old").exists()

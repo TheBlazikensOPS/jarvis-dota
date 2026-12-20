@@ -42,9 +42,11 @@
 
 - Stage 22: Lua 5.4 and original localization hash, session reset and ACK tests, HTTP failure handling and install_id preservation. Model retry, region and whitelist integration tests. Local pytest -q 228 passed. Initial GitHub Actions run 50668049252 passed all five jobs including Windows.
 
+- Stage 23: Reproduced WinError 32 with a running packaged copy and tested deferred replacement, post-lock SHA-256 verification, cleanup and old/new self-tests using real EXEs and a simulated release. Windows tests cover valid and changed bytes. Fresh RU and EN install with local model files passed. pytest -q 231 passed. GitHub run 50668309702 passed all five jobs before this change.
+
 ## UNVERIFIED
 - Captains Mode, Random Draft, All Random, Mid Only, Ability Draft, bit mapping for positions 1-5, US East/West and SEA (no region bits configured) (JARVIS_EXPERIMENTAL_QUEUE), live GC 8055 result decoding, protobuf decode names, client_version detection
-- Independent publisher checksums, full Jarvis self-update and cleanup. Both Vosk mirrors matched the original hashes.
+- Independent publisher checksums and update from a published GitHub release. Both Vosk mirrors matched the original hashes.
 - STRATZ GraphQL schema (UNVERIFIED_STRATZ_SCHEMA), production quota boundary and alarm cleanup, Cloudflare/Groq quotas from the customer
 - Public health 200 and config include gemini-3.5-flash-lite. Customer quota values UNVERIFIED.
 - Live telemetry during draft, device wake-word accuracy, end-to-end voice latency and first-install time.
