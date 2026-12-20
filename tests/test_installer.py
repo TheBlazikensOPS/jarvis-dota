@@ -232,3 +232,10 @@ def test_run_first_time_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     for d in (config.MODELS_DIR / "piper", config.META_DIR, config.LOGS_DIR):
         assert d.is_dir()
     assert not installer.run_first_time_setup("ru", client=_mock_models(name, monkeypatch), interactive=False).first_run
+
+
+def test_install_id_created_after_lua_setup_preserves_settings():
+    installer._update_install_json(umbrella_dir="remembered", setup_version=1)
+    install_id = config.get_install_id()
+    data = installer._read_install_json()
+    assert data == {"install_id": install_id, "umbrella_dir": "remembered", "setup_version": 1}

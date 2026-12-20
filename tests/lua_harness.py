@@ -1,7 +1,7 @@
 import re
 from pathlib import Path
 
-from lupa import LuaRuntime
+from lupa.lua54 import LuaRuntime
 
 LUA_PATH = Path(__file__).resolve().parent.parent / "lua" / "jarvis_voice.lua"
 

@@ -52,15 +52,18 @@ def create_http_server(host: str, port: int, state: JarvisState) -> ThreadingHTT
                 return
             try:
                 length = int(self.headers.get("Content-Length", "0") or 0)
+                if length < 0 or length > 4 * 1024 * 1024:
+                    self.close_connection = True
+                    self._send_json(413, {"ok": False, "error": "payload_size"})
+                    return
                 raw = self.rfile.read(length) if length > 0 else b"{}"
                 payload = json.loads(raw.decode("utf-8")) if raw else {}
                 if not isinstance(payload, dict):
-                    payload = {}
-            except Exception as exc:
-                self._send_json(400, {"ok": False, "error": str(exc)})
+                    raise ValueError
+                response = state.update_from_lua(payload)
+            except (TypeError, ValueError, OverflowError, RecursionError):
+                self._send_json(400, {"ok": False, "error": "invalid_sync"})
                 return
-
-            response = state.update_from_lua(payload)
             self._send_json(200, response)
 
     return JarvisHTTPServer((host, port), JarvisHandler)

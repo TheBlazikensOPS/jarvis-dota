@@ -1,7 +1,8 @@
+import hashlib
 import re
 
 from lua_harness import LUA_PATH, load_source
-from lupa import LuaRuntime
+from lupa.lua54 import LuaRuntime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -21,7 +22,8 @@ def test_compiles_and_style_rules():
 
 def test_qlocalization_block_untouched_marker():
     lines = load_source().split("\n")
-    assert "qLocalization" in "\n".join(lines[:317])
+    prefix = ("\n".join(lines[:317]) + "\n").encode("utf-8")
+    assert hashlib.sha256(prefix).hexdigest() == "c3b2cf74ae291c0fc6c79dbe9722ba3a09f97f6f981c015f7b9276ae23b75e2a"
 
 
 def test_en_ru_keys_flat_and_in_parity():

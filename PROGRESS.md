@@ -40,12 +40,15 @@
 
 - Stage 21: Added Windows build and self-test on branch pushes, release self-test and Node 24 for locked dependencies. Local pytest -q 220 passed. CI branch prepared from remote main without local commit history.
 
+- Stage 22: Lua 5.4 and original localization hash, session reset and ACK tests, HTTP failure handling and install_id preservation. Model retry, region and whitelist integration tests. Local pytest -q 228 passed. Initial GitHub Actions run 50668049252 passed all five jobs including Windows.
+
 ## UNVERIFIED
 - Captains Mode, Random Draft, All Random, Mid Only, Ability Draft, bit mapping for positions 1-5, US East/West and SEA (no region bits configured) (JARVIS_EXPERIMENTAL_QUEUE), live GC 8055 result decoding, protobuf decode names, client_version detection
 - Independent publisher checksums, full Jarvis self-update and cleanup. Both Vosk mirrors matched the original hashes.
 - STRATZ GraphQL schema (UNVERIFIED_STRATZ_SCHEMA), production quota boundary and alarm cleanup, Cloudflare/Groq quotas from the customer
 - Public health 200 and config include gemini-3.5-flash-lite. Customer quota values UNVERIFIED.
-- Windows CI (no Git remote configured).
+- Live telemetry during draft, device wake-word accuracy, end-to-end voice latency and first-install time.
 
 ## Next
-- Run Windows CI when a remote is available. Test matchmaking inside Dota 2.
+- Live Dota: compare UI search with a Turbo EU West search, cancel immediately, test Ranked decline and timeout, accept manually and automatically. Verify GC rejection and unknown response do not cause a second UI search.
+- Verify voice, HUD, stack, team chat, Quick Buy and draft advice. Confirm STRATZ schema and quota values before enabling. No GitHub release or main update performed.

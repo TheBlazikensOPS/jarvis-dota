@@ -83,17 +83,21 @@ def _int(name: str, default: int, lo: int, hi: int) -> int:
 
 
 def get_install_id() -> str:
+    data = {}
     try:
         data = json.loads(INSTALL_JSON.read_text(encoding="utf-8"))
         value = str(data.get("install_id", ""))
-        if str(uuid.UUID(value)) == value.lower():
+        if uuid.UUID(value).version == 4 and str(uuid.UUID(value)) == value.lower():
             return value.lower()
     except Exception:
         pass
     new_id = str(uuid.uuid4())
     try:
         INSTALL_JSON.parent.mkdir(parents=True, exist_ok=True)
-        INSTALL_JSON.write_text(json.dumps({"install_id": new_id}), encoding="utf-8")
+        if not isinstance(data, dict):
+            data = {}
+        data["install_id"] = new_id
+        INSTALL_JSON.write_text(json.dumps(data, indent=2), encoding="utf-8")
     except OSError:
         pass
     return new_id

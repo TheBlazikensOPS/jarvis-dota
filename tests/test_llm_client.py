@@ -114,3 +114,53 @@ def test_proxy_connect_failure_is_bounded(monkeypatch):
     with pytest.raises(LLMUnavailable) as err:
         make(offline).chat([])
     assert err.value.kind == "down" and sleeps == [0.1]
+
+
+@pytest.mark.parametrize("status", [404, 429])
+def test_proxy_fallback_through_brain(monkeypatch, tmp_path, status):
+    from types import SimpleNamespace
+    from jarvis.brain import JarvisBrain
+    from jarvis.state import JarvisState
+
+    def serve(req):
+        if req.url.path.endswith("config"):
+            return httpx.Response(200, json={"models": [{"name": "a"}, {"name": "b"}]})
+        if json.loads(req.content)["model"] == "a":
+            return httpx.Response(status, json={"retryDelay": "33s"})
+        content = json.dumps({"reply": "ok", "commands": [{"action": "unknown"}, {"action": "stack_camp"}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    state = JarvisState()
+    state.update_from_lua({"game": {"menu": {}}, "in_game": True})
+    client = make(serve)
+    brain = JarvisBrain(state, SimpleNamespace(speak_async=lambda *a, **kw: None), None, llm=client)
+    assert brain.process_text("hello") == "ok" and client.last_model == "b"
+    assert [cmd["action"] for cmd in state._commands] == ["stack_camp"]
+    assert client._model_cooldowns["a"] > client._clock() + 30
+
+
+def test_all_rate_limited():
+    def serve(req):
+        if req.url.path.endswith("config"):
+            return httpx.Response(200, json={"models": [{"name": "a"}, {"name": "b"}]})
+        return httpx.Response(429, json={"retryDelay": "33s"})
+
+    with pytest.raises(LLMUnavailable) as err:
+        make(serve).chat([])
+    assert err.value.kind == "rate"
+
+
+def test_region_denial_falls_back_to_groq(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "test")
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    monkeypatch.setenv("LLM_PROVIDER", "auto")
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.host)
+        if request.url.host == "api.groq.com":
+            return ok()
+        return httpx.Response(400, text="User location is not supported")
+
+    assert make(respond).chat([]).provider == "groq"
+    assert calls == ["generativelanguage.googleapis.com", "api.groq.com"]
